@@ -275,6 +275,19 @@ def execute_command(
             raise AssertionError(f"Assertion failed: {message}")
         return
 
+    if command == "expect":
+        if not runtime.in_test:
+            raise SyntaxError("expect may only appear inside a test block.")
+        if len(parts) < 2:
+            raise SyntaxError("Usage: expect <boolean expression>")
+        expression = " ".join(parts[1:])
+        condition = evaluate_expression(expression, runtime)
+        if not isinstance(condition, bool):
+            raise TypeError("Expectation must evaluate to a boolean.")
+        if not condition:
+            raise AssertionError(f"Expectation failed: {expression}")
+        return
+
     if command == "convert":
         if len(parts) == 4 and parts[2] == "to":
             name, target_type = parts[1], parts[3]

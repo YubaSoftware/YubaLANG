@@ -11,8 +11,9 @@ class DebuggerExit(Exception):
 
 
 _HELP = {
-    "break [source:]line": "Set a breakpoint.",
+    "break [source:]line [if expr]": "Set a breakpoint, optionally conditional.",
     "delete [source:]line": "Remove a breakpoint; with no argument, clear all.",
+    "condition [source:]line expr": "Set a breakpoint condition.",
     "breakpoints": "List registered breakpoints.",
     "continue (c)": "Run until the next breakpoint or the end of the program.",
     "step (s)": "Step into the next executed statement.",
@@ -20,6 +21,11 @@ _HELP = {
     "finish (f)": "Run until the current function returns.",
     "stack (bt)": "Show the call stack.",
     "vars": "Show locally visible variables.",
+    "watch expr": "Add an expression to the watch list.",
+    "unwatch expr|index": "Remove a watch expression.",
+    "watches": "Show watch expressions and their values.",
+    "eval expr": "Evaluate an expression in the stopped frame.",
+    "exception [kind|off]": "Stop when an exception is raised.",
     "list [line]": "Show source around the current or requested line.",
     "quit (q)": "End the debug session without running the rest of the program.",
     "help (h)": "Show this command list.",
@@ -41,6 +47,7 @@ class DebuggerFrontend:
     output_fn: Callable[[str], None] = print
     source_loader: Callable[[str], list[str] | None] | None = None
     event: DebugEvent | None = field(default=None, init=False)
+    watches: list[str] = field(default_factory=list, init=False)
 
     def on_stop(self, event: DebugEvent) -> None:
         """Handle one debugger stop and return after choosing the next action."""
@@ -49,6 +56,9 @@ class DebuggerFrontend:
             f"Stopped at {event.source_name}:{event.line_number} "
             f"({event.reason}, depth {event.function_depth})"
         )
+        if event.exception_kind:
+            self.output_fn(f"Exception kind: {event.exception_kind}")
+        self._show_watches()
         while True:
             try:
                 command = self.input_fn("(yuda) ").strip()
@@ -87,6 +97,18 @@ class DebuggerFrontend:
             self._show_source(argument)
         elif name in ("break", "b"):
             self._add_breakpoint(argument)
+        elif name == "condition":
+            self._set_condition(argument)
+        elif name == "watch":
+            self._add_watch(argument)
+        elif name == "unwatch":
+            self._remove_watch(argument)
+        elif name in ("watches", "watchlist"):
+            self._show_watches()
+        elif name in ("eval", "evaluate"):
+            self._evaluate(argument)
+        elif name in ("exception", "catch"):
+            self._set_exception_breakpoint(argument)
         elif name in ("delete", "d"):
             self._remove_breakpoint(argument)
         elif name in ("breakpoints", "bl"):
@@ -146,15 +168,103 @@ class DebuggerFrontend:
     def _add_breakpoint(self, argument: str) -> None:
         if self.event is None:
             return
-        parsed = self._parse_location(argument)
+        location = argument
+        condition = None
+        marker = " if "
+        if marker in f" {argument} ":
+            location, _, condition = argument.partition(" if ")
+            condition = condition.strip() or None
+        parsed = self._parse_location(location.strip())
         if parsed is None:
-            self.output_fn("Usage: break [source:]line")
+            self.output_fn("Usage: break [source:]line [if expression]")
             return
         source_name, line_number = parsed
         if source_name is None:
             source_name = self.event.source_name
-        self.debugger.add_breakpoint(line_number, source_name)
-        self.output_fn(f"Breakpoint set at {source_name}:{line_number}")
+        self.debugger.add_breakpoint(line_number, source_name, condition)
+        suffix = f" if {condition}" if condition else ""
+        self.output_fn(f"Breakpoint set at {source_name}:{line_number}{suffix}")
+
+    def _set_condition(self, argument: str) -> None:
+        if self.event is None:
+            return
+        location, _, condition = argument.partition(" ")
+        parsed = self._parse_location(location)
+        if parsed is None or not condition.strip():
+            self.output_fn("Usage: condition [source:]line expression")
+            return
+        source_name, line_number = parsed
+        if source_name is None:
+            source_name = self.event.source_name
+        try:
+            self.debugger.set_breakpoint_condition(
+                line_number, condition.strip(), source_name
+            )
+        except ValueError as error:
+            self.output_fn(str(error))
+            return
+        self.output_fn(
+            f"Condition for {source_name}:{line_number} set to {condition.strip()}"
+        )
+
+    def _add_watch(self, argument: str) -> None:
+        expression = argument.strip()
+        if not expression:
+            self.output_fn("Usage: watch expression")
+            return
+        if expression in self.watches:
+            self.output_fn(f"Already watching {expression}")
+            return
+        self.watches.append(expression)
+        self.output_fn(f"Watching {expression}")
+
+    def _remove_watch(self, argument: str) -> None:
+        target = argument.strip()
+        if not target:
+            self.output_fn("Usage: unwatch expression|index")
+            return
+        if target.isdigit():
+            index = int(target)
+            if 1 <= index <= len(self.watches):
+                removed = self.watches.pop(index - 1)
+                self.output_fn(f"Stopped watching {removed}")
+                return
+        if target in self.watches:
+            self.watches.remove(target)
+            self.output_fn(f"Stopped watching {target}")
+            return
+        self.output_fn(f"Not watching {target}")
+
+    def _show_watches(self) -> None:
+        if not self.watches:
+            return
+        for expression in self.watches:
+            self.output_fn(f"  watch {expression} = {self._evaluate_value(expression)}")
+
+    def _evaluate_value(self, expression: str) -> str:
+        if self.event is None or self.event.evaluate is None:
+            return "<unavailable>"
+        try:
+            return repr(self.event.evaluate(expression))
+        except Exception as error:  # debugger evaluation reports user errors
+            return f"<error: {error}>"
+
+    def _evaluate(self, argument: str) -> None:
+        expression = argument.strip()
+        if not expression:
+            self.output_fn("Usage: eval expression")
+            return
+        self.output_fn(self._evaluate_value(expression))
+
+    def _set_exception_breakpoint(self, argument: str) -> None:
+        target = argument.strip()
+        if target.casefold() in ("off", "none", "clear"):
+            self.debugger.clear_exception_breakpoints()
+            self.output_fn("Exception breakpoints disabled.")
+            return
+        self.debugger.break_on_exception(target or None)
+        label = target or "any exception"
+        self.output_fn(f"Stopping on {label}.")
 
     def _remove_breakpoint(self, argument: str) -> None:
         if not argument:
@@ -181,7 +291,11 @@ class DebuggerFrontend:
             self.output_fn("No breakpoints.")
             return
         for source_name, line_number in breakpoints:
-            self.output_fn(f"  {source_name or '<all files>'}:{line_number}")
+            condition = self.debugger.breakpoint_condition(line_number, source_name)
+            suffix = f" if {condition}" if condition else ""
+            self.output_fn(
+                f"  {source_name or '<all files>'}:{line_number}{suffix}"
+            )
 
     def _parse_location(self, argument: str) -> tuple[str | None, int] | None:
         if not argument:

@@ -27,6 +27,8 @@ master reference remain at the top level.
   types, enums, matching, control flow, resource lifecycle, and runtime
   semantics.
 - [Built-ins](features/builtins.md): function signatures and examples.
+- [Syntax and built-in cheat sheet](features/cheatsheet.md): compact syntax,
+  commands, and CLI quick reference.
 - [Standard library](features/standard-library.md): bundled `std.*` modules,
   API behavior, limits, and stability policy.
 - [Diagnostics](features/diagnostics.md): stable error and warning codes,

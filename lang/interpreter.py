@@ -723,6 +723,31 @@ def execute_lines(
                 index += 1
                 continue
 
+            if command == "test":
+                depth = 1
+                index += 1
+                while index < len(lines):
+                    nested = lines[index].strip()
+                    try:
+                        nested_parts = _split(nested) if nested else []
+                    except SyntaxError:
+                        nested_parts = []
+                    nested_command = nested_parts[0] if nested_parts else ""
+                    if nested_command == "test":
+                        depth += 1
+                    elif nested_command == "endtest":
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    index += 1
+                if depth != 0:
+                    raise SyntaxError("Missing endtest for test block.")
+                index += 1
+                continue
+
+            if command == "endtest":
+                raise SyntaxError("endtest without a matching test block.")
+
             if command == "try":
                 if len(parts) != 1:
                     raise SyntaxError("Usage: try")
@@ -742,8 +767,8 @@ def execute_lines(
             if command == "if":
                 if len(parts) < 2:
                     raise SyntaxError("Usage: if <condition>")
-                branches: list[tuple[str, list[str], list[int]]] = [
-                    (" ".join(parts[1:]), [], [])
+                branches: list[tuple[str, list[str], list[int], int]] = [
+                    (" ".join(parts[1:]), [], [], line_numbers[index])
                 ]
                 depth = 1
                 index += 1
@@ -776,9 +801,11 @@ def execute_lines(
                                 nested_source_line, runtime,
                             ))
                             raise SystemExit(1) from error
-                        branches.append((" ".join(nested_parts[1:]), [], []))
+                        branches.append((
+                            " ".join(nested_parts[1:]), [], [], line_numbers[index]
+                        ))
                     elif depth == 1 and nested_command == "else":
-                        branches.append(("true", [], []))
+                        branches.append(("true", [], [], line_numbers[index]))
                     else:
                         branches[-1][1].append(nested_source_line)
                         branches[-1][2].append(line_numbers[index])
@@ -786,8 +813,12 @@ def execute_lines(
                 else:
                     raise SyntaxError("Missing endif for if block.")
 
-                for condition, body, body_line_numbers in branches:
+                for condition, body, body_line_numbers, branch_line in branches:
                     if evaluate_condition(condition, runtime):
+                        if runtime.coverage is not None:
+                            record_branch = getattr(runtime.coverage, "record_branch", None)
+                            if record_branch is not None:
+                                record_branch(source_name, branch_line)
                         with runtime.scope():
                             execute_lines(
                                 body, runtime, source_name,
@@ -1035,6 +1066,12 @@ def execute_lines(
             KeyError, AttributeError, OverflowError, OSError, EOFError, RecursionError,
             AssertionError, MemoryError, LanguageException,
         ) as error:
+            if runtime.in_test:
+                raise
+            if runtime.debugger is not None:
+                on_exception = getattr(runtime.debugger, "on_exception", None)
+                if on_exception is not None:
+                    on_exception(runtime, error, source_name, statement_line)
             if runtime.exception_capture_depth:
                 raise RuntimeErrorSignal(
                     error, source_name, statement_line, source_line
@@ -1055,6 +1092,27 @@ def run_file(
     runtime = runtime or Runtime()
     runtime.program_args = list(program_args or [])
     runtime.project_root = find_project_root(Path(filename))
+    if debugger is None:
+        events_path = os.environ.get("YUBALANG_DEBUG_EVENTS")
+        if events_path:
+            from .debugger import Debugger, open_event_stream
+
+            sink = open_event_stream(events_path, append=True)
+            debugger = Debugger(lambda event: None, event_sink=sink.write)
+            breakpoints = os.environ.get("YUBALANG_DEBUG_BREAKS", "")
+            for specification in breakpoints.split(","):
+                specification = specification.strip()
+                if not specification:
+                    continue
+                source_name, separator, line_source = specification.rpartition(":")
+                if not separator:
+                    source_name, line_source = filename, specification
+                try:
+                    line_number = int(line_source)
+                except ValueError:
+                    continue
+                if line_number > 0:
+                    debugger.add_breakpoint(line_number, source_name or filename)
     if debugger is not None:
         runtime.debugger = debugger
 

@@ -782,6 +782,55 @@ def _word_at(source: str, line_number: int, utf16_column: int) -> tuple[str, int
     return None
 
 
+def _text_in_range(
+    source: str,
+    start: dict[str, int],
+    end: dict[str, int],
+) -> str:
+    lines = source.splitlines()
+    start_line = max(0, min(start.get("line", 0), len(lines) - 1)) if lines else 0
+    end_line = max(0, min(end.get("line", start_line), len(lines) - 1)) if lines else 0
+    if not lines:
+        return ""
+    if start_line == end_line:
+        line = lines[start_line]
+        return line[
+            _character_offset(line, start.get("character", 0)):
+            _character_offset(line, end.get("character", len(line)))
+        ]
+    parts = [
+        lines[start_line][
+            _character_offset(lines[start_line], start.get("character", 0)):
+        ]
+    ]
+    parts.extend(lines[start_line + 1:end_line])
+    last = lines[end_line]
+    parts.append(last[:_character_offset(last, end.get("character", len(last)))])
+    return "\n".join(parts)
+
+
+def _document_range(source: str) -> dict[str, dict[str, int]]:
+    lines = source.splitlines()
+    if not lines:
+        return _range(0, 0, 0)
+    return {
+        "start": _position(0, 0),
+        "end": _position(len(lines) - 1, _utf16_length(lines[-1])),
+    }
+
+
+def _span_range(
+    start_line: int,
+    start_column: int,
+    end_line: int,
+    end_column: int,
+) -> dict[str, dict[str, int]]:
+    return {
+        "start": _position(start_line, start_column),
+        "end": _position(end_line, end_column),
+    }
+
+
 def _range(line: int, start: int, end: int) -> dict[str, dict[str, int]]:
     return {"start": _position(line, start), "end": _position(line, end)}
 
@@ -935,6 +984,259 @@ def _top_level_names(source: str) -> set[str]:
     return names
 
 
+_SEMANTIC_TOKEN_TYPES = [
+    "namespace", "type", "class", "enum", "interface", "struct",
+    "typeParameter", "parameter", "variable", "property", "enumMember",
+    "event", "function", "method", "macro", "keyword", "modifier",
+    "comment", "string", "number", "regexp", "operator",
+]
+_KEYWORDS = _COMMANDS | {
+    "and", "or", "not", "in", "as", "true", "false", "none",
+    "endfunc", "endif", "endloop", "endtry", "endmatch", "endtest",
+    "else", "elseif", "finally", "test", "expect",
+}
+_TOKEN = re.compile(
+    r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|#[^\r\n]*'
+    r'|\d+(?:\.\d+)?|[A-Za-z_]\w*'
+)
+_SNIPPETS = {
+    "if": "if ${1:condition}\n\t$0\nendif",
+    "func": "func define ${1:name} ${2:parameters}\n\t$0\nendfunc",
+    "loop": "loop for ${1:count}\n\t$0\nendloop",
+    "try": "try\n\t$0\ncatch\nendtry",
+    "match": "match ${1:value}\n\tcase ${2:pattern}\n\t\t$0\nendmatch",
+    "record": "record define ${1:Name} ${2:field}:${3:int}",
+    "define": "define var ${1:name}: ${2:int} = ${3:value}",
+}
+
+
+def _semantic_tokens(source: str) -> dict[str, Any]:
+    """Encode semantic tokens as LSP relative integer deltas."""
+    data: list[int] = []
+    previous_line = 0
+    previous_start = 0
+    for line_number, line in enumerate(source.splitlines()):
+        for match in _TOKEN.finditer(line):
+            value = match.group()
+            start = _utf16_length(line[:match.start()])
+            length = _utf16_length(value)
+            if value.startswith("#"):
+                token_type = "comment"
+            elif value[0] in ("'", '"'):
+                token_type = "string"
+            elif value[0].isdigit():
+                token_type = "number"
+            elif value in _KEYWORDS:
+                token_type = "keyword"
+            elif value[0].isupper():
+                token_type = "type"
+            elif match.end() < len(line) and line[match.end()] == "(":
+                token_type = "function"
+            else:
+                token_type = "variable"
+            delta_line = line_number - previous_line
+            delta_start = start - previous_start if delta_line == 0 else start
+            data.extend([
+                delta_line, delta_start, length,
+                _SEMANTIC_TOKEN_TYPES.index(token_type), 0,
+            ])
+            previous_line = line_number
+            previous_start = start
+    return {"data": data}
+
+
+def _folding_ranges(source: str) -> list[dict[str, Any]]:
+    """Return region folding ranges for blocks and contiguous comments."""
+    ranges: list[dict[str, Any]] = []
+    stack: list[tuple[int, str]] = []
+    for line_number, line in enumerate(source.splitlines()):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("#"):
+            continue
+        try:
+            parts = _split(stripped)
+        except SyntaxError:
+            continue
+        command = parts[0] if parts else ""
+        is_function = (
+            len(parts) >= 2 and parts[1] == "define"
+            or len(parts) >= 3 and parts[1:3] == ["private", "define"]
+        )
+        if command == "if" or command == "loop" or command == "try" or command == "match":
+            stack.append((line_number, command))
+        elif command == "func" and is_function:
+            stack.append((line_number, "func"))
+        elif command in ("endif", "endloop", "endtry", "endmatch", "endfunc"):
+            if stack:
+                start, _ = stack.pop()
+                if line_number - start > 1:
+                    ranges.append({
+                        "startLine": start,
+                        "endLine": line_number - 1,
+                        "kind": "region",
+                    })
+    while stack:
+        start, _ = stack.pop()
+        if len(source.splitlines()) - start > 1:
+            ranges.append({
+                "startLine": start,
+                "endLine": len(source.splitlines()) - 1,
+                "kind": "region",
+            })
+    lines = source.splitlines()
+    index = 0
+    while index < len(lines):
+        if lines[index].strip().startswith("###"):
+            start = index
+            while index + 1 < len(lines) and lines[index + 1].strip().startswith("###"):
+                index += 1
+            if index > start:
+                ranges.append({
+                    "startLine": start,
+                    "endLine": index,
+                    "kind": "comment",
+                })
+        index += 1
+    ranges.sort(key=lambda item: (item["startLine"], item["endLine"]))
+    return ranges
+
+
+def _document_highlights(
+    source: str, line_number: int, utf16_column: int
+) -> list[dict[str, Any]]:
+    word = _word_at(source, line_number, utf16_column)
+    if word is None:
+        return []
+    name = word[0]
+    highlights = []
+    for current_line, line in enumerate(source.splitlines()):
+        for candidate, start in _identifier_positions(line):
+            if candidate == name:
+                highlights.append({
+                    "range": _range(current_line, start, start + _utf16_length(name)),
+                    "kind": 1,
+                })
+    return highlights
+
+
+def _inlay_hints(
+    source: str, start_line: int, end_line: int
+) -> list[dict[str, Any]]:
+    hints = []
+    for line_number, line in enumerate(source.splitlines()):
+        if line_number < start_line or line_number > end_line:
+            continue
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            parts = _split(stripped)
+        except SyntaxError:
+            continue
+        if len(parts) < 5 or parts[:2] not in (["define", "var"], ["define", "const"]):
+            continue
+        equal_index = parts.index("=") if "=" in parts else len(parts)
+        declaration = " ".join(parts[2:equal_index])
+        if ":" not in declaration:
+            continue
+        name, _, declared_type = declaration.partition(":")
+        name = name.strip()
+        declared_type = declared_type.strip()
+        if not name or not declared_type:
+            continue
+        token = next(
+            ((word, column) for word, column in _identifier_positions(line) if word == name),
+            None,
+        )
+        if token is None:
+            continue
+        hints.append({
+            "position": _position(line_number, token[1] + _utf16_length(name)),
+            "label": f": {declared_type}",
+            "kind": 1,
+            "paddingLeft": True,
+        })
+    return hints
+
+
+def _function_ranges(source: str) -> dict[str, tuple[int, int, int]]:
+    """Map function names to (start line, end line, selection column)."""
+    result: dict[str, tuple[int, int, int]] = {}
+    current: tuple[str, int, int] | None = None
+    for line_number, line in enumerate(source.splitlines()):
+        stripped = line.strip()
+        try:
+            parts = _split(stripped) if stripped else []
+        except SyntaxError:
+            parts = []
+        definition = _function_definition(parts)
+        if definition is not None and current is None:
+            name = definition[0]
+            token = next(
+                ((word, column) for word, column in _identifier_positions(line) if word == name),
+                None,
+            )
+            if token is not None:
+                current = (name, line_number, token[1])
+        elif parts and parts[0] == "endfunc" and current is not None:
+            name, start, column = current
+            result[name] = (start, line_number, column)
+            current = None
+    return result
+
+
+def _calls_within(
+    source: str, start_line: int, end_line: int
+) -> list[tuple[str, int, int]]:
+    calls = []
+    for line_number in range(start_line, min(end_line + 1, len(source.splitlines()))):
+        line = source.splitlines()[line_number]
+        for match in re.finditer(r"\bfunc\s+call\s+([\w.]+)", line):
+            name = match.group(1).split(".")[-1]
+            calls.append((name, line_number, match.start(1)))
+    return calls
+
+
+def _record_fields(source: str) -> dict[str, list[tuple[int, int]]]:
+    """Return record field names mapped to their declaration positions."""
+    fields: dict[str, list[tuple[int, int]]] = {}
+    for line_number, line in enumerate(source.splitlines()):
+        stripped = line.strip()
+        try:
+            parts = _split(stripped) if stripped else []
+        except SyntaxError:
+            continue
+        if len(parts) < 3 or parts[:2] != ["record", "define"]:
+            continue
+        identifiers = _identifier_positions(line)
+        for word, column in identifiers:
+            if word in (parts[0], parts[1], parts[2], "const"):
+                continue
+            fields.setdefault(word, []).append((line_number, column))
+    return fields
+
+
+def _literal_type(source: str) -> str:
+    value = source.strip()
+    if not value:
+        return "string"
+    if value[0] in ("'", '"') and value[-1:] == value[0]:
+        return "string"
+    if value in ("true", "false"):
+        return "bool"
+    if re.fullmatch(r"[+-]?\d+", value):
+        return "int"
+    if re.fullmatch(r"[+-]?(?:\d+\.\d*|\.\d+)", value):
+        return "float"
+    if value.startswith("[") and value.endswith("]"):
+        return "list"
+    if value.startswith("{") and value.endswith("}"):
+        return "dict"
+    return "string"
+
+
 class LanguageServer:
     def __init__(self) -> None:
         self.documents: dict[str, str] = {}
@@ -1045,13 +1347,32 @@ class LanguageServer:
                     "textDocumentSync": {"openClose": True, "change": 1},
                     "definitionProvider": True,
                     "hoverProvider": True,
-                    "completionProvider": {"triggerCharacters": ["."]},
+                    "completionProvider": {
+                        "triggerCharacters": [".", " "],
+                        "resolveProvider": False,
+                    },
                     "signatureHelpProvider": {"triggerCharacters": [" ", "="]},
                     "referencesProvider": True,
                     "renameProvider": {"prepareProvider": True},
                     "documentSymbolProvider": True,
                     "workspaceSymbolProvider": True,
-                    "codeActionProvider": True,
+                    "codeActionProvider": {
+                        "codeActionKinds": ["quickfix", "refactor.extract"],
+                    },
+                    "documentFormattingProvider": True,
+                    "documentRangeFormattingProvider": True,
+                    "semanticTokensProvider": {
+                        "legend": {
+                            "tokenTypes": _SEMANTIC_TOKEN_TYPES,
+                            "tokenModifiers": [],
+                        },
+                        "full": True,
+                        "range": True,
+                    },
+                    "foldingRangeProvider": True,
+                    "documentHighlightProvider": True,
+                    "inlayHintProvider": True,
+                    "callHierarchyProvider": True,
                     "workspace": {
                         "workspaceFolders": {
                             "supported": True,
@@ -1111,6 +1432,209 @@ class LanguageServer:
                 if isinstance(uri, str):
                     self._invalidate_workspace_uri(uri)
             result = None
+        elif method == "workspace/didChangeWorkspaceFolders":
+            event = params.get("event", {})
+            removed = {
+                folder.get("uri") for folder in event.get("removed", [])
+                if isinstance(folder, dict)
+            }
+            remaining = [
+                root for root in self.workspace_roots
+                if root.as_uri() not in removed
+            ]
+            for folder in event.get("added", []):
+                if not isinstance(folder, dict):
+                    continue
+                path = _file_path(str(folder.get("uri", "")))
+                if path is not None and path.is_dir():
+                    remaining.append(path.absolute())
+            self.workspace_roots = remaining
+            self.workspace_cache.clear()
+            result = None
+        elif method == "textDocument/formatting":
+            uri = params["textDocument"]["uri"]
+            source = self.documents.get(uri)
+            result = None
+            if source is not None:
+                from .formatter import FormatError, FormatterConfig, format_source
+
+                options = params.get("options", {})
+                tab_size = options.get("tabSize", 4)
+                insert_spaces = options.get("insertSpaces", True)
+                indent = tab_size if insert_spaces else 4
+                try:
+                    formatted = format_source(
+                        source, FormatterConfig(indent=int(indent))
+                    )
+                except (FormatError, ValueError):
+                    formatted = source
+                if formatted != source:
+                    result = [{
+                        "range": _document_range(source),
+                        "newText": formatted,
+                    }]
+                else:
+                    result = []
+        elif method == "textDocument/rangeFormatting":
+            uri = params["textDocument"]["uri"]
+            source = self.documents.get(uri)
+            result = None
+            if source is not None:
+                from .formatter import FormatError, FormatterConfig, format_source
+
+                options = params.get("options", {})
+                tab_size = options.get("tabSize", 4)
+                insert_spaces = options.get("insertSpaces", True)
+                indent = tab_size if insert_spaces else 4
+                try:
+                    formatted = format_source(
+                        source, FormatterConfig(indent=int(indent))
+                    )
+                except (FormatError, ValueError):
+                    formatted = source
+                if formatted != source:
+                    result = [{
+                        "range": _document_range(source),
+                        "newText": formatted,
+                    }]
+                else:
+                    result = []
+        elif method == "textDocument/semanticTokens/full":
+            uri = params["textDocument"]["uri"]
+            result = _semantic_tokens(self.documents.get(uri, ""))
+        elif method == "textDocument/semanticTokens/range":
+            uri = params["textDocument"]["uri"]
+            result = _semantic_tokens(self.documents.get(uri, ""))
+        elif method == "textDocument/foldingRange":
+            uri = params["textDocument"]["uri"]
+            result = _folding_ranges(self.documents.get(uri, ""))
+        elif method == "textDocument/documentHighlight":
+            uri = params["textDocument"]["uri"]
+            source = self.documents.get(uri, "")
+            position = params["position"]
+            result = _document_highlights(
+                source, position["line"], position["character"]
+            )
+        elif method == "textDocument/inlayHint":
+            uri = params["textDocument"]["uri"]
+            source = self.documents.get(uri, "")
+            requested = params.get("range", {})
+            start_line = requested.get("start", {}).get("line", 0)
+            end_line = requested.get("end", {}).get("line", len(source.splitlines()))
+            result = _inlay_hints(source, start_line, end_line)
+        elif method == "textDocument/prepareCallHierarchy":
+            uri = params["textDocument"]["uri"]
+            source = self.documents.get(uri, "")
+            position = params["position"]
+            word = _word_at(source, position["line"], position["character"])
+            result = None
+            if word is not None and word[0] in _function_ranges(source):
+                start, end, column = _function_ranges(source)[word[0]]
+                result = [{
+                    "name": word[0],
+                    "kind": 12,
+                    "uri": uri,
+                    "range": _span_range(
+                        start, 0, end,
+                        _utf16_length(source.splitlines()[end]),
+                    ),
+                    "selectionRange": _range(
+                        start, column, column + _utf16_length(word[0])
+                    ),
+                    "data": {"name": word[0], "uri": uri},
+                }]
+        elif method == "callHierarchy/incomingCalls":
+            item = params.get("item", {})
+            name = item.get("name", "")
+            calls = []
+            for uri, source in self._indexed_documents().items():
+                for caller, (start, end, _) in _function_ranges(source).items():
+                    for called, line_number, column in _calls_within(
+                        source, start, end
+                    ):
+                        if called != name:
+                            continue
+                        calls.append({
+                            "from": {
+                                "name": caller,
+                                "kind": 12,
+                                "uri": uri,
+                                "range": _span_range(
+                                    start, 0, end,
+                                    _utf16_length(source.splitlines()[end]),
+                                ),
+                                "selectionRange": _range(
+                                    start, 0,
+                                    _utf16_length(
+                                        source.splitlines()[start].strip()
+                                    ),
+                                ),
+                                "data": {"name": caller, "uri": uri},
+                            },
+                            "fromRanges": [
+                                _range(
+                                    line_number, column,
+                                    column + _utf16_length(called),
+                                )
+                            ],
+                        })
+            result = calls
+        elif method == "callHierarchy/outgoingCalls":
+            item = params.get("item", {})
+            name = item.get("name", "")
+            uri = item.get("uri", "")
+            source = self.documents.get(uri)
+            if source is None:
+                path = _file_path(uri)
+                if path is not None:
+                    try:
+                        source = path.read_text(encoding="utf-8-sig")
+                    except (OSError, UnicodeError):
+                        source = None
+            result = []
+            if source is not None and name in _function_ranges(source):
+                start, end, _ = _function_ranges(source)[name]
+                documents = self._indexed_documents()
+                for called, line_number, column in _calls_within(
+                    source, start, end
+                ):
+                    target_uri, target_source = uri, source
+                    if called not in _function_ranges(source):
+                        for candidate_uri, candidate_source in documents.items():
+                            if called in _function_ranges(candidate_source):
+                                target_uri, target_source = (
+                                    candidate_uri, candidate_source
+                                )
+                                break
+                    if called not in _function_ranges(target_source):
+                        continue
+                    target_start, target_end, target_column = (
+                        _function_ranges(target_source)[called]
+                    )
+                    result.append({
+                        "to": {
+                            "name": called,
+                            "kind": 12,
+                            "uri": target_uri,
+                            "range": _span_range(
+                                target_start, 0, target_end,
+                                _utf16_length(
+                                    target_source.splitlines()[target_end]
+                                ),
+                            ),
+                            "selectionRange": _range(
+                                target_start, target_column,
+                                target_column + _utf16_length(called),
+                            ),
+                            "data": {"name": called, "uri": target_uri},
+                        },
+                        "fromRanges": [
+                            _range(
+                                line_number, column,
+                                column + _utf16_length(called),
+                            )
+                        ],
+                    })
         elif method == "textDocument/definition":
             uri = params["textDocument"]["uri"]
             source = self.documents.get(uri)
@@ -1179,7 +1703,23 @@ class LanguageServer:
             )
             result = None
             if word:
-                hover_text = _HOVER.get(word[0])
+                hover_text = None
+                if source is not None:
+                    from .doc_comments import (
+                        declaration_for_line,
+                        declaration_named,
+                    )
+                    from .docgen import declaration_markdown
+
+                    declaration = declaration_for_line(
+                        source, params["position"]["line"]
+                    )
+                    if declaration is None:
+                        declaration = declaration_named(source, word[0])
+                    if declaration is not None and declaration.doc is not None:
+                        hover_text = declaration_markdown(declaration)
+                if hover_text is None:
+                    hover_text = _HOVER.get(word[0])
                 if hover_text is None:
                     definition = _symbols(source).get(word[0]) if source is not None else None
                     if definition is not None:
@@ -1239,13 +1779,22 @@ class LanguageServer:
                             source_text,
                         )
                     )
+            items = []
+            for name in sorted(candidates):
+                if not name.startswith(prefix):
+                    continue
+                item: dict[str, Any] = {
+                    "label": name,
+                    "kind": 14 if name in _COMMANDS else 6,
+                }
+                if module is None and name in _SNIPPETS:
+                    item["insertText"] = _SNIPPETS[name]
+                    item["insertTextFormat"] = 2
+                    item["detail"] = "YubaLANG snippet"
+                items.append(item)
             result = {
                 "isIncomplete": False,
-                "items": [
-                    {"label": name, "kind": 14 if name in _COMMANDS else 6}
-                    for name in sorted(candidates)
-                    if name.startswith(prefix)
-                ],
+                "items": items,
             }
         elif method == "textDocument/signatureHelp":
             uri = params["textDocument"]["uri"]
@@ -1276,15 +1825,40 @@ class LanguageServer:
                     if return_type:
                         label += f" -> {return_type}"
                     parameters = [{"label": parameter} for parameter in parameter_names]
+                    documentation = None
+                    signature_source = source
+                    if "." in qualified_name:
+                        module = _project_modules(uri, source)[0].get(
+                            qualified_name.split(".", 1)[0]
+                        )
+                        if module is not None:
+                            signature_source = module[1]
+                    try:
+                        from .doc_comments import declaration_named
+                        from .docgen import declaration_markdown
+
+                        declaration = declaration_named(
+                            signature_source, function_name
+                        )
+                        if declaration is not None and declaration.doc is not None:
+                            documentation = {
+                                "kind": "markdown",
+                                "value": declaration_markdown(declaration),
+                            }
+                    except Exception:
+                        documentation = None
+                    signature_info: dict[str, Any] = {
+                        "label": label,
+                        "parameters": parameters,
+                        "activeParameter": min(
+                            len((call.group(2) or "").split()),
+                            max(0, len(parameters) - 1),
+                        ),
+                    }
+                    if documentation is not None:
+                        signature_info["documentation"] = documentation
                     result = {
-                        "signatures": [{
-                            "label": label,
-                            "parameters": parameters,
-                            "activeParameter": min(
-                                len((call.group(2) or "").split()),
-                                max(0, len(parameters) - 1),
-                            ),
-                        }],
+                        "signatures": [signature_info],
                         "activeSignature": 0,
                         "activeParameter": min(
                             len((call.group(2) or "").split()),
@@ -1318,10 +1892,33 @@ class LanguageServer:
                 _word_at(source, params["position"]["line"], params["position"]["character"])
                 if source is not None else None
             )
+
+            def field_position() -> bool:
+                if source is None or word is None:
+                    return False
+                lines = source.splitlines()
+                line_number = params["position"]["line"]
+                if line_number >= len(lines):
+                    return False
+                line = lines[line_number]
+                before = line[:_character_offset(line, word[1])].rstrip()
+                if before.endswith("."):
+                    return True
+                try:
+                    parts = _split(line.strip())
+                except SyntaxError:
+                    return False
+                return (
+                    len(parts) >= 3
+                    and parts[:2] == ["record", "define"]
+                    and word[0] not in (parts[0], parts[1], parts[2], "const")
+                )
+
+            is_field = field_position()
             if method == "textDocument/prepareRename":
                 result = (
                     {"range": _range(params["position"]["line"], word[1], word[2]), "placeholder": word[0]}
-                    if word and word[0] in _symbols(source) else None
+                    if word and (word[0] in _symbols(source) or is_field) else None
                 )
             else:
                 new_name = params["newName"]
@@ -1330,8 +1927,53 @@ class LanguageServer:
                         "jsonrpc": "2.0", "id": request_id,
                         "error": {"code": -32602, "message": "New name must be an identifier."},
                     }, [])
-                if not word or word[0] not in _symbols(source):
+                if not word or (word[0] not in _symbols(source) and not is_field):
                     result = None
+                elif is_field:
+                    documents = self._indexed_documents()
+                    edits: dict[str, list[dict[str, Any]]] = {}
+                    pattern = re.compile(
+                        r"\.\s*\b" + re.escape(word[0]) + r"\b"
+                    )
+                    accessor = re.compile(
+                        r"\b(?:getattr|setattr)\s+\S+\s+\b"
+                        + re.escape(word[0]) + r"\b"
+                    )
+                    for document_uri, document_source in documents.items():
+                        lines = document_source.splitlines()
+                        fields = _record_fields(document_source)
+                        for line_number, line in enumerate(lines):
+                            field_columns = [
+                                column for (field_line, column) in fields.get(word[0], [])
+                                if field_line == line_number
+                            ]
+                            for column in field_columns:
+                                edits.setdefault(document_uri, []).append({
+                                    "range": _range(
+                                        line_number, column,
+                                        column + _utf16_length(word[0]),
+                                    ),
+                                    "newText": new_name,
+                                })
+                            for match in pattern.finditer(line):
+                                start = _utf16_length(line[:match.end()]) - _utf16_length(word[0])
+                                edits.setdefault(document_uri, []).append({
+                                    "range": _range(
+                                        line_number, start,
+                                        start + _utf16_length(word[0]),
+                                    ),
+                                    "newText": new_name,
+                                })
+                            for match in accessor.finditer(line):
+                                start = _utf16_length(line[:match.end()]) - _utf16_length(word[0])
+                                edits.setdefault(document_uri, []).append({
+                                    "range": _range(
+                                        line_number, start,
+                                        start + _utf16_length(word[0]),
+                                    ),
+                                    "newText": new_name,
+                                })
+                    result = {"changes": edits}
                 else:
                     documents = self.documents
                     if word[0] in _top_level_names(source):
@@ -1382,34 +2024,135 @@ class LanguageServer:
             diagnostics = params.get("context", {}).get("diagnostics", [])
             actions = []
             for diagnostic in diagnostics:
-                if diagnostic.get("code") != "unknown-command":
-                    continue
-                match = re.search(r"Unknown command: ([A-Za-z_]\w*)", diagnostic["message"])
-                if not match:
-                    continue
-                typo = match.group(1)
-                suggestion = difflib.get_close_matches(typo, sorted(_COMMANDS), n=1, cutoff=0.65)
-                if suggestion:
-                    line_number = diagnostic["range"]["start"]["line"]
-                    lines = source.splitlines()
-                    if line_number >= len(lines):
+                diagnostic_message = diagnostic.get("message", "")
+                code = diagnostic.get("code")
+                if code == "unknown-command":
+                    match = re.search(
+                        r"Unknown command: ([A-Za-z_]\w*)", diagnostic_message
+                    )
+                    if not match:
                         continue
-                    line = lines[line_number]
-                    character_start = line.find(typo)
-                    if character_start < 0:
-                        continue
-                    start_column = _utf16_length(line[:character_start])
-                    start = _position(line_number, start_column)
-                    end = _position(line_number, start_column + _utf16_length(typo))
+                    typo = match.group(1)
+                    suggestion = difflib.get_close_matches(
+                        typo, sorted(_COMMANDS), n=1, cutoff=0.65
+                    )
+                    if suggestion:
+                        line_number = diagnostic["range"]["start"]["line"]
+                        lines = source.splitlines()
+                        if line_number >= len(lines):
+                            continue
+                        line = lines[line_number]
+                        character_start = line.find(typo)
+                        if character_start < 0:
+                            continue
+                        start_column = _utf16_length(line[:character_start])
+                        start = _position(line_number, start_column)
+                        end = _position(line_number, start_column + _utf16_length(typo))
+                        actions.append({
+                            "title": f"Replace '{typo}' with '{suggestion[0]}'",
+                            "kind": "quickfix",
+                            "diagnostics": [diagnostic],
+                            "edit": {"changes": {uri: [{
+                                "range": {"start": start, "end": end},
+                                "newText": suggestion[0],
+                            }]}},
+                        })
+                    continue
+                undefined = re.search(
+                    r"(?:Function|Variable) '([A-Za-z_]\w*)' is not defined\.",
+                    diagnostic_message,
+                )
+                if undefined:
+                    name = undefined.group(1)
+                    for candidate_uri, candidate_source in self._indexed_documents().items():
+                        if candidate_uri == uri:
+                            continue
+                        if name not in _symbols(candidate_source):
+                            continue
+                        candidate_path = _file_path(candidate_uri)
+                        if candidate_path is None:
+                            continue
+                        alias = re.sub(
+                            r"[^A-Za-z0-9_]", "_", candidate_path.stem
+                        )
+                        if not alias or alias[0].isdigit():
+                            alias = f"module_{alias}"
+                        actions.append({
+                            "title": f"Import '{alias}' for '{name}'",
+                            "kind": "quickfix",
+                            "diagnostics": [diagnostic],
+                            "edit": {"changes": {uri: [{
+                                "range": _range(0, 0, 0),
+                                "newText": f"import {candidate_path.stem} as {alias}\n",
+                            }]}},
+                        })
+                        break
+                    continue
+                unknown_type = re.search(
+                    r"Unknown type: ([A-Za-z_]\w*)", diagnostic_message
+                )
+                if unknown_type and unknown_type.group(1) not in TYPES:
+                    name = unknown_type.group(1)
                     actions.append({
-                        "title": f"Replace '{typo}' with '{suggestion[0]}'",
+                        "title": f"Implement record '{name}'",
                         "kind": "quickfix",
                         "diagnostics": [diagnostic],
                         "edit": {"changes": {uri: [{
-                            "range": {"start": start, "end": end},
-                            "newText": suggestion[0],
+                            "range": _range(0, 0, 0),
+                            "newText": f"record define {name} field:int\n",
                         }]}},
                     })
+
+            selection = params.get("range")
+            if isinstance(selection, dict):
+                start = selection.get("start", {})
+                end = selection.get("end", {})
+                if (start.get("line"), start.get("character")) != (
+                    end.get("line"), end.get("character")
+                ):
+                    lines = source.splitlines()
+                    start_line = start.get("line", 0)
+                    selected = _text_in_range(source, start, end)
+                    if selected.strip():
+                        inferred = _literal_type(selected)
+                        actions.append({
+                            "title": "Extract variable",
+                            "kind": "refactor.extract",
+                            "edit": {"changes": {uri: [
+                                {
+                                    "range": _range(start_line, 0, 0),
+                                    "newText": (
+                                        f"define var extracted_value: {inferred} = "
+                                        f"{selected}\n"
+                                    ),
+                                },
+                                {
+                                    "range": {"start": start, "end": end},
+                                    "newText": "extracted_value",
+                                },
+                            ]}},
+                        })
+                        indented = "\n".join(
+                            "    " + line for line in selected.splitlines()
+                        )
+                        actions.append({
+                            "title": "Extract function",
+                            "kind": "refactor.extract",
+                            "edit": {"changes": {uri: [
+                                {
+                                    "range": _range(start_line, 0, 0),
+                                    "newText": (
+                                        "func define extracted_function\n"
+                                        f"{indented}\n"
+                                        "endfunc\n"
+                                    ),
+                                },
+                                {
+                                    "range": {"start": start, "end": end},
+                                    "newText": "func call extracted_function",
+                                },
+                            ]}},
+                        })
             result = actions
         else:
             result = None

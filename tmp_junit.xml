@@ -1,0 +1,1 @@
+<testsuite name="YubaLANG" tests="2" failures="1" errors="0" time="0.002"><testcase classname="tmp_test.yl" name="addition works" time="0" /><testcase classname="tmp_test.yl" name="failure example" time="0"><failure message="Expectation failed: add(1, 1) == 3">Expectation failed: add(1, 1) == 3</failure></testcase></testsuite>

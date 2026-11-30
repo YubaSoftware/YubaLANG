@@ -46,14 +46,20 @@ When running from a source checkout, use `py -3 YubaLANG.py` instead of
 | --- | --- |
 | `YubaLANG <file.yl>` | Execute a YubaLANG source file. |
 | `YubaLANG run [project-directory] [-- arguments...]` | Execute the manifest entry point. |
-| `YubaLANG repl` | Start an interactive interpreter session. |
+| `YubaLANG repl [--debug]` | Start an interactive interpreter session. |
+| `YubaLANG init [directory]` | Create a minimal runnable project. |
+| `YubaLANG version [--json]` | Print the release and runtime version. |
 | `YubaLANG check [--strict] [--deny-warnings] [--json] <file.yl>` | Report static diagnostics without execution. |
 | `YubaLANG explain <diagnostic-code>` | Explain a stable diagnostic code with an example. |
+| `YubaLANG doc [--format markdown\|html] [--output PATH] [path]` | Generate API documentation from declarations and doc comments. |
 | `YubaLANG debug [--break [file:]line]... <file.yl>` | Run with the interactive debugger. |
-| `YubaLANG fmt [--check\|--write] <file-or-directory>...` | Check or format source. |
-| `YubaLANG test [options] [file-or-directory]` | Run output-based tests. |
+| `YubaLANG fmt [--check\|--write] [--config PATH] <file-or-directory>...` | Check or format source. |
+| `YubaLANG test [options] [file-or-directory]` | Run output-based and in-language tests. |
 | `YubaLANG package <subcommand>` | Manage project dependencies. |
 | `YubaLANG --lsp` | Start the stdio language server. |
+
+Global `--color=auto|always|never` and `--no-color` flags control diagnostics
+and reports. `NO_COLOR` disables color in `auto` mode; `FORCE_COLOR` enables it.
 
 The [installation guide](setup/install.md) documents supported release platforms,
 installers, executable distribution, and its smoke-test coverage for project
@@ -66,11 +72,23 @@ YubaLANG source files use the `.yl` extension. Each command is written on its
 own line. Indentation is for readability and formatted block structure;
 commands are grouped by explicit opening and closing keywords.
 
-Comments begin with `#`, either on their own line or after a command.
+Comments begin with `#`, either on their own line or after a command. A line
+beginning with `###` is a documentation comment; consecutive `###` lines attach
+to the next declaration and are rendered by hover, signature help, and
+`YubaLANG doc`.
 
 ```hl
 # Full-line comment
 text output "Hello!" # Inline comment
+
+### Return a greeting.
+### Parameters:
+###   name: the person to greet
+### Returns:
+###   a greeting string
+func define greet name
+    return f"Hello, {name}!"
+endfunc
 ```
 
 Strings may use single or double quotes. Common escapes include `\n`, `\t`,

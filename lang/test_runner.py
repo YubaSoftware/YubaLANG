@@ -1,22 +1,48 @@
-"""Discovery and execution of YubaLANG output-based tests."""
+"""Discovery and execution of YubaLANG tests.
 
+The runner supports output-based fixtures (``name.yl`` paired with
+``name.expected.txt``) and in-language ``test``/``expect`` blocks. Both forms
+share filtering, parallel execution, timeouts, hooks, coverage, and reporting.
+"""
+
+from __future__ import annotations
+
+import concurrent.futures
 import difflib
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
+import xml.etree.ElementTree as ElementTree
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .coverage import (
     COVERAGE_ENVIRONMENT_VARIABLE,
     display_path,
     read_coverage,
+    read_coverage_branches,
     summarize_coverage,
 )
+from .in_language_tests import has_tests, run_in_language_tests
 
 
-TEST_TIMEOUT_SECONDS = 10
+TEST_TIMEOUT_SECONDS = 10.0
+_HOOK_NAMES = frozenset({"_setup.yl", "_teardown.yl"})
+_HOOK_SUFFIXES = (".setup.yl", ".teardown.yl")
+
+
+@dataclass
+class CaseResult:
+    name: str
+    status: str
+    detail: str = ""
+    expected: str = ""
+    actual: str = ""
+    coverage: dict[str, dict[int, int]] = field(default_factory=dict)
+    branches: dict[str, set[int]] = field(default_factory=dict)
 
 
 def _interpreter_command(program: Path) -> list[str]:
@@ -46,16 +72,70 @@ def _first_difference(expected: str, actual: str) -> str:
     return f"line {max(1, len(expected_lines))}: trailing newline differs"
 
 
-def _run_case(
-    program: Path, coverage: bool = False
-) -> tuple[str, str, str, str, dict[str, dict[int, int]]]:
+def _is_hook_file(path: Path) -> bool:
+    return path.name in _HOOK_NAMES or path.name.endswith(_HOOK_SUFFIXES)
+
+
+def _run_hook(path: Path, timeout: float) -> str | None:
+    """Run one setup/teardown hook; return an error message or ``None``."""
+    if not path.is_file():
+        return None
+    try:
+        result = subprocess.run(
+            _interpreter_command(path),
+            cwd=path.parent,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return f"{path.name} timed out after {timeout:g} seconds"
+    except (OSError, UnicodeError) as error:
+        return f"{path.name}: {error}"
+    if result.returncode != 0:
+        detail = _normalize_newlines(result.stdout + result.stderr).strip()
+        return f"{path.name} failed: {detail or result.returncode}"
+    return None
+
+
+def _file_hook(program: Path, kind: str) -> Path:
+    return program.with_name(f"{program.stem}.{kind}.yl")
+
+
+def _directory_hook(program: Path, kind: str) -> Path:
+    return program.parent / f"_{kind}.yl"
+
+
+def _hooks_for(program: Path, kind: str) -> list[Path]:
+    file_hook = _file_hook(program, kind)
+    if file_hook.is_file():
+        return [file_hook]
+    directory_hook = _directory_hook(program, kind)
+    if directory_hook.is_file():
+        return [directory_hook]
+    return []
+
+
+def _run_output_case(
+    program: Path, coverage: bool, timeout: float, debug_events: str | None = None
+) -> CaseResult:
+    name = program.name
     expected_file = program.with_suffix(".expected.txt")
     if not expected_file.is_file():
-        return "ERROR", f"missing expected-output file: {expected_file}", "", "", {}
+        return CaseResult(
+            name, "ERROR", f"missing expected-output file: {expected_file}"
+        )
 
     coverage_path: str | None = None
     coverage_hits: dict[str, dict[int, int]] = {}
+    coverage_branches: dict[str, set[int]] = {}
     environment = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    if debug_events:
+        environment["YUBALANG_DEBUG_EVENTS"] = debug_events
     try:
         with expected_file.open("r", encoding="utf-8", newline="") as source:
             expected = _normalize_newlines(source.read())
@@ -73,15 +153,18 @@ def _run_case(
             encoding="utf-8",
             errors="replace",
             env=environment,
-            timeout=TEST_TIMEOUT_SECONDS,
+            timeout=timeout,
             check=False,
         )
         if coverage_path is not None:
             coverage_hits = read_coverage(coverage_path)
+            coverage_branches = read_coverage_branches(coverage_path)
     except (OSError, UnicodeError) as error:
-        return "ERROR", str(error), "", "", {}
+        return CaseResult(name, "ERROR", str(error))
     except subprocess.TimeoutExpired:
-        return "ERROR", f"timed out after {TEST_TIMEOUT_SECONDS} seconds", "", "", {}
+        return CaseResult(
+            name, "ERROR", f"timed out after {timeout:g} seconds"
+        )
     finally:
         if coverage_path is not None:
             try:
@@ -89,16 +172,130 @@ def _run_case(
             except OSError:
                 pass
 
+    actual = _normalize_newlines(result.stdout)
     if result.returncode != 0:
         detail = _normalize_newlines(result.stdout + result.stderr).strip()
         if not detail:
             detail = f"interpreter exited with status {result.returncode}"
-        return "ERROR", detail, expected, _normalize_newlines(result.stdout), coverage_hits
-
-    actual = _normalize_newlines(result.stdout)
+        return CaseResult(
+            name, "ERROR", detail, expected, actual, coverage_hits, coverage_branches
+        )
     if actual != expected:
-        return "FAIL", _first_difference(expected, actual), expected, actual, coverage_hits
-    return "PASS", "", expected, actual, coverage_hits
+        return CaseResult(
+            name,
+            "FAIL",
+            _first_difference(expected, actual),
+            expected,
+            actual,
+            coverage_hits,
+            coverage_branches,
+        )
+    return CaseResult(
+        name, "PASS", "", expected, actual, coverage_hits, coverage_branches
+    )
+
+
+def _run_in_language_case(
+    program: Path,
+    source: str,
+    filter_pattern: str | None,
+    coverage: bool,
+    debug_events: str | None = None,
+) -> list[CaseResult]:
+    results = run_in_language_tests(
+        source, str(program), filter_pattern, coverage, debug_events
+    )
+    cases: list[CaseResult] = []
+    for result in results:
+        cases.append(
+            CaseResult(
+                f"{program.name}::{result.name}",
+                result.status,
+                result.detail,
+                "",
+                result.output,
+                result.coverage,
+                {},
+            )
+        )
+    return cases
+
+
+def _merge_coverage(
+    target: dict[str, dict[int, int]], source: dict[str, dict[int, int]]
+) -> None:
+    for source_name, file_hits in source.items():
+        merged = target.setdefault(source_name, {})
+        for line_number, hit_count in file_hits.items():
+            merged[line_number] = merged.get(line_number, 0) + hit_count
+
+
+def _merge_branches(
+    target: dict[str, set[int]], source: dict[str, set[int]]
+) -> None:
+    for source_name, lines in source.items():
+        target.setdefault(source_name, set()).update(lines)
+
+
+def _junit_xml(cases: list[CaseResult], elapsed: float) -> str:
+    suite = ElementTree.Element(
+        "testsuite",
+        {
+            "name": "YubaLANG",
+            "tests": str(len(cases)),
+            "failures": str(sum(case.status == "FAIL" for case in cases)),
+            "errors": str(sum(case.status == "ERROR" for case in cases)),
+            "time": f"{elapsed:.3f}",
+        },
+    )
+    for case in cases:
+        file_name, _, test_name = case.name.partition("::")
+        element = ElementTree.SubElement(
+            suite,
+            "testcase",
+            {
+                "classname": file_name,
+                "name": test_name or file_name,
+                "time": "0",
+            },
+        )
+        if case.status == "FAIL":
+            failure = ElementTree.SubElement(
+                element, "failure", {"message": case.detail}
+            )
+            failure.text = case.detail
+        elif case.status == "ERROR":
+            error = ElementTree.SubElement(
+                element, "error", {"message": case.detail}
+            )
+            error.text = case.detail
+    return ElementTree.tostring(suite, encoding="unicode")
+
+
+def _tap(cases: list[CaseResult]) -> str:
+    lines = ["TAP version 13", f"1..{len(cases)}"]
+    for index, case in enumerate(cases, start=1):
+        status = "ok" if case.status == "PASS" else "not ok"
+        lines.append(f"{status} {index} - {case.name}")
+        if case.status != "PASS":
+            lines.append("  ---")
+            lines.append(
+                "  message: " + json.dumps(case.detail, ensure_ascii=False)
+            )
+            lines.append(f"  status: {case.status}")
+            lines.append("  ...")
+    return "\n".join(lines)
+
+
+def _print_case(case: CaseResult, coverage: bool) -> None:
+    print(f"{case.status}: {case.name}")
+    if case.detail:
+        print(f"  {case.detail}")
+    if case.status == "FAIL":
+        print("\n".join(difflib.unified_diff(
+            case.expected.splitlines(), case.actual.splitlines(),
+            fromfile="expected", tofile="actual", lineterm="",
+        )))
 
 
 def run_tests(
@@ -106,25 +303,46 @@ def run_tests(
     filter_pattern: str | None = None,
     output_format: str = "text",
     coverage: bool = False,
+    jobs: int = 1,
+    timeout: float = TEST_TIMEOUT_SECONDS,
+    junit_path: str | None = None,
+    min_coverage: float | None = None,
+    debug_events: str | None = None,
 ) -> int:
-    """Run all .yl tests under a directory, or one .yl test file."""
+    """Run all tests under a directory, or one test file."""
     path = path.resolve()
+    if min_coverage is not None:
+        coverage = True
 
     if path.is_file() and path.suffix == ".yl":
         programs = [path]
     elif path.is_dir():
-        programs = sorted(path.rglob("*.yl"))
+        programs = sorted(
+            candidate for candidate in path.rglob("*.yl")
+            if not _is_hook_file(candidate)
+        )
     else:
         print(f"test: not a .yl file or directory: {path}", file=sys.stderr)
         return 2
 
-    if filter_pattern:
-        pattern = filter_pattern.casefold()
-        programs = [
-            program for program in programs
-            if pattern in program.stem.casefold()
-            or pattern in str(program.relative_to(path if path.is_dir() else path.parent)).casefold()
-        ]
+    root = path if path.is_dir() else path.parent
+    sources: dict[Path, str] = {}
+    selected: list[Path] = []
+    for program in programs:
+        try:
+            source = program.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeError):
+            source = ""
+        sources[program] = source
+        relative = str(program.relative_to(root)) if root in program.parents else program.name
+        pattern = filter_pattern.casefold() if filter_pattern else None
+        if pattern is None or pattern in relative.casefold():
+            selected.append(program)
+            continue
+        if has_tests(source) and pattern in source.casefold():
+            selected.append(program)
+    programs = selected
+
     if not programs:
         if output_format == "json":
             print(json.dumps({
@@ -136,54 +354,116 @@ def run_tests(
             print(f"test: {message} in {path}", file=sys.stderr)
         return 1
 
-    counts = {"PASS": 0, "FAIL": 0, "ERROR": 0}
-    cases = []
-    root = path if path.is_dir() else path.parent
+    started = time.perf_counter()
+    indexed: dict[int, list[CaseResult]] = {}
+    pending: list[tuple[int, Path]] = []
     coverage_hits: dict[str, dict[int, int]] = {}
-    for program in programs:
-        status, detail, expected, actual, case_coverage = _run_case(program, coverage)
-        counts[status] += 1
-        case: dict[str, object] = {
-            "name": str(program.relative_to(root)),
-            "status": status,
-            "detail": detail,
-            "expected": expected,
-            "actual": actual,
-        }
-        if coverage:
-            for source_name, file_hits in case_coverage.items():
-                merged = coverage_hits.setdefault(source_name, {})
-                for line_number, hit_count in file_hits.items():
-                    merged[line_number] = merged.get(line_number, 0) + hit_count
-            case["coverage"] = {
-                display_path(source_name, root): sorted(file_hits)
-                for source_name, file_hits in sorted(case_coverage.items())
-            }
-        cases.append(case)
-        if output_format == "text":
-            print(f"{status}: {program}")
-            if detail:
-                print(f"  {detail}")
-            if status == "FAIL":
-                print("\n".join(difflib.unified_diff(
-                    expected.splitlines(), actual.splitlines(),
-                    fromfile="expected", tofile="actual", lineterm="",
-                )))
+    coverage_branches: dict[str, set[int]] = {}
 
+    for index, program in enumerate(programs):
+        source = sources[program]
+        if has_tests(source):
+            hook_error = None
+            for hook in _hooks_for(program, "setup"):
+                hook_error = _run_hook(hook, timeout)
+                if hook_error:
+                    break
+            if hook_error:
+                indexed[index] = [CaseResult(program.name, "ERROR", hook_error)]
+                continue
+            indexed[index] = _run_in_language_case(
+                program, source, filter_pattern, coverage, debug_events
+            )
+            for hook in _hooks_for(program, "teardown"):
+                hook_error = _run_hook(hook, timeout)
+                if hook_error:
+                    indexed[index].append(
+                        CaseResult(program.name, "ERROR", hook_error)
+                    )
+        else:
+            pending.append((index, program))
+
+    def run_output(index_program: tuple[int, Path]) -> tuple[int, CaseResult]:
+        index, program = index_program
+        hook_error = None
+        for hook in _hooks_for(program, "setup"):
+            hook_error = _run_hook(hook, timeout)
+            if hook_error:
+                break
+        if hook_error:
+            return index, CaseResult(program.name, "ERROR", hook_error)
+        result = _run_output_case(program, coverage, timeout, debug_events)
+        for hook in _hooks_for(program, "teardown"):
+            teardown_error = _run_hook(hook, timeout)
+            if teardown_error:
+                result = CaseResult(
+                    program.name, "ERROR", teardown_error,
+                    result.expected, result.actual,
+                    result.coverage, result.branches,
+                )
+        return index, result
+
+    if jobs > 1 and len(pending) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as executor:
+            for index, result in executor.map(run_output, pending):
+                indexed[index] = [result]
+    else:
+        for item in pending:
+            index, result = run_output(item)
+            indexed[index] = [result]
+
+    cases: list[CaseResult] = []
+    for index in sorted(indexed):
+        for case in indexed[index]:
+            cases.append(case)
+            _merge_coverage(coverage_hits, case.coverage)
+            _merge_branches(coverage_branches, case.branches)
+
+    counts = {"PASS": 0, "FAIL": 0, "ERROR": 0}
+    for case in cases:
+        counts[case.status] += 1
+
+    elapsed = time.perf_counter() - started
     summary = (
-        summarize_coverage(coverage_hits, programs, root) if coverage else None
+        summarize_coverage(coverage_hits, programs, root, coverage_branches)
+        if coverage else None
     )
-    if output_format == "json":
+
+    if output_format == "tap":
+        print(_tap(cases))
+    elif output_format == "json":
         report = {
             "path": str(path),
             "filter": filter_pattern,
             "counts": counts,
-            "tests": cases,
+            "tests": [
+                {
+                    "name": case.name,
+                    "status": case.status,
+                    "detail": case.detail,
+                    "expected": case.expected,
+                    "actual": case.actual,
+                    **(
+                        {
+                            "coverage": {
+                                display_path(source_name, root): sorted(file_hits)
+                                for source_name, file_hits in sorted(
+                                    case.coverage.items()
+                                )
+                            }
+                        }
+                        if coverage else {}
+                    ),
+                }
+                for case in cases
+            ],
         }
         if summary is not None:
             report["coverage"] = summary
         print(json.dumps(report, indent=2))
     else:
+        for case in cases:
+            _print_case(case, coverage)
         print(
             f"Results: {counts['PASS']} passed, {counts['FAIL']} failed, "
             f"{counts['ERROR']} errored"
@@ -193,10 +473,42 @@ def run_tests(
                 f"Coverage: {summary['percent']:.1f}% "
                 f"({summary['covered']}/{summary['total']} executable lines)"
             )
-            for file_report in summary["files"]:
+            branches = summary.get("branches", {})
+            if branches.get("total"):
                 print(
+                    f"Branches: {branches['percent']:.1f}% "
+                    f"({branches['covered']}/{branches['total']} branches)"
+                )
+            for file_report in summary["files"]:
+                line = (
                     f"  {file_report['path']}: "
                     f"{file_report['percent']:.1f}% "
                     f"({file_report['covered']}/{file_report['total']})"
                 )
-    return 1 if counts["FAIL"] or counts["ERROR"] else 0
+                branch_report = file_report.get("branches", {})
+                if branch_report.get("total"):
+                    line += (
+                        f", branches {branch_report['percent']:.1f}% "
+                        f"({branch_report['covered']}/{branch_report['total']})"
+                    )
+                print(line)
+
+    if junit_path:
+        try:
+            destination = Path(junit_path)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text(_junit_xml(cases, elapsed), encoding="utf-8")
+        except OSError as error:
+            print(f"test: cannot write JUnit report: {error}", file=sys.stderr)
+            return 1
+
+    failed = bool(counts["FAIL"] or counts["ERROR"])
+    if min_coverage is not None and summary is not None:
+        if summary["percent"] < min_coverage:
+            print(
+                f"Coverage {summary['percent']:.1f}% is below the required "
+                f"{min_coverage:.1f}%.",
+                file=sys.stderr,
+            )
+            failed = True
+    return 1 if failed else 0

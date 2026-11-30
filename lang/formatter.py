@@ -1,13 +1,126 @@
 """Formatting utilities for YubaLANG source files."""
 
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+from pathlib import Path
+from typing import Any
+
 from .syntax import tokenize_line
+
+
+CONFIG_NAMES = (".yubalang-format.json", "yubalang-format.json")
+
 
 class FormatError(ValueError):
     """Raised when source structure cannot be formatted safely."""
 
 
-def format_source(source: str) -> str:
-    """Return source formatted with four-space block indentation and one final newline."""
+@dataclass(frozen=True)
+class FormatterConfig:
+    """Formatting options loaded from a project configuration file."""
+
+    indent: int = 4
+    line_width: int = 100
+    comment_handling: str = "preserve"
+
+    def indent_text(self) -> str:
+        return " " * self.indent
+
+
+def load_config(
+    path: str | Path | None = None, start: str | Path | None = None
+) -> FormatterConfig:
+    """Load a formatter configuration, searching parents of ``start``."""
+    if path is not None:
+        config_path = Path(path)
+        if not config_path.is_file():
+            raise FormatError(f"formatter config not found: {config_path}")
+    else:
+        directory = Path(start).resolve() if start is not None else Path.cwd().resolve()
+        if directory.is_file():
+            directory = directory.parent
+        config_path = None
+        for candidate in (directory, *directory.parents):
+            for name in CONFIG_NAMES:
+                if (candidate / name).is_file():
+                    config_path = candidate / name
+                    break
+            if config_path is not None:
+                break
+        if config_path is None:
+            return FormatterConfig()
+    try:
+        data = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError) as error:
+        raise FormatError(f"cannot read formatter config '{config_path}': {error}") from error
+    except json.JSONDecodeError as error:
+        raise FormatError(
+            f"invalid JSON in formatter config '{config_path}' at line "
+            f"{error.lineno}, column {error.colno}: {error.msg}"
+        ) from error
+    if not isinstance(data, dict):
+        raise FormatError(f"formatter config '{config_path}' must be an object")
+    allowed = {"indent", "line_width", "comment_handling"}
+    unknown = set(data) - allowed
+    if unknown:
+        raise FormatError(
+            f"formatter config '{config_path}' has unknown field(s): "
+            f"{', '.join(sorted(unknown))}"
+        )
+    indent = data.get("indent", 4)
+    line_width = data.get("line_width", 100)
+    comment_handling = data.get("comment_handling", "preserve")
+    if isinstance(indent, bool) or not isinstance(indent, int) or not 0 <= indent <= 16:
+        raise FormatError("formatter 'indent' must be an integer from 0 through 16")
+    if (
+        isinstance(line_width, bool)
+        or not isinstance(line_width, int)
+        or not 20 <= line_width <= 1000
+    ):
+        raise FormatError("formatter 'line_width' must be an integer from 20 through 1000")
+    if comment_handling not in ("preserve", "wrap"):
+        raise FormatError("formatter 'comment_handling' must be 'preserve' or 'wrap'")
+    return FormatterConfig(indent, line_width, comment_handling)
+
+
+def _wrap_comment(content: str, prefix_width: int, config: FormatterConfig) -> list[str]:
+    if config.comment_handling != "wrap":
+        return [content]
+    if content.startswith("###"):
+        prefix = "### "
+    elif content.startswith("#"):
+        prefix = "# "
+    else:
+        return [content]
+    text = content[len(prefix):]
+    if len(" " * prefix_width + content) <= config.line_width:
+        return [content]
+    words = text.split()
+    if not words:
+        return [content]
+    lines: list[str] = []
+    current = ""
+    available = max(1, config.line_width - prefix_width - len(prefix))
+    for word in words:
+        candidate = f"{current} {word}".strip()
+        if current and len(candidate) > available:
+            lines.append(prefix + current)
+            current = word
+        else:
+            current = candidate
+    if current:
+        lines.append(prefix + current)
+    return lines
+
+
+def format_source(
+    source: str, config: FormatterConfig | None = None
+) -> str:
+    """Return source formatted with stable block indentation and one final newline."""
+    config = config or FormatterConfig()
+    indent_unit = config.indent_text()
     blocks: list[tuple[str, int]] = []
     formatted: list[str] = []
 
@@ -28,6 +141,12 @@ def format_source(source: str) -> str:
         )
         closing = command if command == "endif" or is_exact_end else ""
 
+        if content.startswith("#"):
+            comment_indent = len(blocks)
+            wrapped = _wrap_comment(content, comment_indent * config.indent, config)
+            formatted.extend(indent_unit * comment_indent + item for item in wrapped)
+            continue
+
         if command in ("else", "elseif", "catch", "finally"):
             if command == "else" and blocks and blocks[-1][0] == "case":
                 blocks.pop()
@@ -36,7 +155,7 @@ def format_source(source: str) -> str:
                         f"line {line_number}: else without a matching block"
                     )
                 indent = len(blocks)
-                formatted.append("    " * indent + content)
+                formatted.append(indent_unit * indent + content)
                 blocks.append(("case", line_number))
                 continue
             expected = "try" if command in ("catch", "finally") else "if"
@@ -50,7 +169,7 @@ def format_source(source: str) -> str:
                 raise FormatError(
                     f"line {line_number}: case without a matching match"
                 )
-            formatted.append("    " * len(blocks) + content)
+            formatted.append(indent_unit * len(blocks) + content)
             blocks.append(("case", line_number))
             continue
 
@@ -66,7 +185,7 @@ def format_source(source: str) -> str:
             blocks.pop()
 
         indent = len(blocks) - int(command in ("else", "elseif", "catch", "finally"))
-        formatted.append("    " * max(indent, 0) + content)
+        formatted.append(indent_unit * max(indent, 0) + content)
 
         if command == "if":
             blocks.append(("if", line_number))

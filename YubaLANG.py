@@ -5,6 +5,7 @@ import json
 import sys
 from pathlib import Path
 
+from lang import console
 from lang.diagnostic_codes import explain_diagnostic
 from lang.formatter import FormatError, format_source
 from lang.interpreter import run_file
@@ -19,6 +20,7 @@ from lang.packages import (
 )
 from lang.repl import run_repl
 from lang.test_runner import run_tests
+from lang.version import VERSION, format_json as version_json
 
 
 def _check_file(
@@ -72,10 +74,15 @@ def _check_file(
         line = lines[line_number] if line_number < len(lines) else ""
         column = diagnostic["range"]["start"]["character"]
         severity = "warning" if diagnostic.get("severity", 1) == 2 else "error"
+        label = (
+            console.warning("warning")
+            if severity == "warning"
+            else console.error("error")
+        )
         code = diagnostic.get("code", "runtime-error")
         print(
             f"{filename}:{line_number + 1}:{column + 1}: "
-            f"{severity}: {diagnostic['message']} [{code}]"
+            f"{label}: {diagnostic['message']} [{code}]"
         )
         print(f"  line {line_number + 1}: {line}")
         print(f"           {' ' * column}{'^' * max(1, len(line) - column)}")
@@ -102,7 +109,13 @@ def _run_project(path: str = ".", program_args: list[str] | None = None) -> int:
     return 0
 
 
-def _format_paths(paths: list[str], check: bool) -> int:
+def _format_paths(
+    paths: list[str],
+    check: bool,
+    config_path: str | None = None,
+) -> int:
+    from lang.formatter import load_config
+
     files: list[Path] = []
     for value in paths:
         path = Path(value)
@@ -125,9 +138,10 @@ def _format_paths(paths: list[str], check: bool) -> int:
     changed = False
     for path in files:
         try:
+            config = load_config(config_path, start=path.parent)
             with path.open("r", encoding="utf-8", newline="") as source_file:
                 source = source_file.read()
-            formatted = format_source(source)
+            formatted = format_source(source, config)
         except (OSError, UnicodeError, FormatError) as error:
             print(f"fmt: {path}: {error}", file=sys.stderr)
             return 1
@@ -159,6 +173,53 @@ def _debug_input(prompt: str) -> str:
     if line == "":
         raise EOFError
     return line.rstrip("\r\n")
+
+
+def _init_project(directory: str | None) -> int:
+    from lang.packages import run_package_command
+
+    arguments = ["init"]
+    if directory is not None:
+        arguments.append(directory)
+    return run_package_command(arguments)
+
+
+def _document_path(
+    path_value: str,
+    output_format: str,
+    output: str | None,
+    title: str,
+) -> int:
+    from lang.docgen import discover_sources, render
+
+    path = Path(path_value)
+    sources = discover_sources(path)
+    if not sources:
+        print(f"doc: no .yl files found in {path}", file=sys.stderr)
+        return 1
+    base = path.resolve() if path.is_dir() else path.resolve().parent
+    files: dict[str, str] = {}
+    for source_path in sources:
+        try:
+            files[str(source_path.relative_to(base))] = source_path.read_text(
+                encoding="utf-8-sig"
+            )
+        except (OSError, UnicodeError) as error:
+            print(f"doc: {source_path}: {error}", file=sys.stderr)
+            return 1
+    rendered = render(files, output_format, title)
+    if output is None:
+        print(rendered, end="")
+        return 0
+    destination = Path(output)
+    try:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(rendered, encoding="utf-8")
+    except OSError as error:
+        print(f"doc: {destination}: {error}", file=sys.stderr)
+        return 1
+    print(f"Wrote {destination}")
+    return 0
 
 
 def _debug_file(filename: str, breakpoints: list[str]) -> int:
@@ -210,12 +271,116 @@ def _debug_file(filename: str, breakpoints: list[str]) -> int:
 
 
 def main():
+    arguments, requested_color = console.strip_control_arguments(sys.argv[1:])
+    try:
+        console.configure(requested_color)
+    except console.ColorChoiceError as error:
+        print(f"YubaLANG: {error}", file=sys.stderr)
+        sys.exit(2)
+    sys.argv = [sys.argv[0], *arguments]
+
+    if len(sys.argv) == 2 and sys.argv[1] in ("--version", "-V", "version"):
+        print(f"YubaLANG {VERSION}")
+        return
+
+    if len(sys.argv) == 3 and sys.argv[1] == "version" and sys.argv[2] == "--json":
+        print(version_json())
+        return
+
     if len(sys.argv) == 2 and sys.argv[1] == "--lsp":
         serve()
         return
 
-    if len(sys.argv) == 2 and sys.argv[1] == "repl":
-        run_repl()
+    if len(sys.argv) >= 2 and sys.argv[1] == "init":
+        if len(sys.argv) > 3:
+            print("Usage: py YubaLANG.py init [directory]", file=sys.stderr)
+            sys.exit(2)
+        sys.exit(_init_project(sys.argv[2] if len(sys.argv) == 3 else None))
+
+    if len(sys.argv) >= 2 and sys.argv[1] == "doc":
+        arguments = sys.argv[2:]
+        output_format = "markdown"
+        output: str | None = None
+        title = "YubaLANG API"
+        positional: list[str] = []
+        while arguments:
+            argument = arguments.pop(0)
+            if argument in ("--format", "-f"):
+                if not arguments:
+                    print("doc: --format requires markdown or html", file=sys.stderr)
+                    sys.exit(2)
+                output_format = arguments.pop(0)
+            elif argument.startswith("--format="):
+                output_format = argument.split("=", 1)[1]
+            elif argument in ("--output", "-o"):
+                if not arguments:
+                    print("doc: --output requires a path", file=sys.stderr)
+                    sys.exit(2)
+                output = arguments.pop(0)
+            elif argument.startswith("--output="):
+                output = argument.split("=", 1)[1]
+            elif argument in ("--title", "-t"):
+                if not arguments:
+                    print("doc: --title requires text", file=sys.stderr)
+                    sys.exit(2)
+                title = arguments.pop(0)
+            elif argument.startswith("--title="):
+                title = argument.split("=", 1)[1]
+            elif argument.startswith("-"):
+                print(f"doc: unknown option: {argument}", file=sys.stderr)
+                sys.exit(2)
+            else:
+                positional.append(argument)
+        if output_format not in ("markdown", "html"):
+            print("doc: --format must be markdown or html", file=sys.stderr)
+            sys.exit(2)
+        if len(positional) > 1:
+            print(
+                "Usage: py YubaLANG.py doc [--format markdown|html] "
+                "[--output PATH] [--title TEXT] [file.yl|directory]",
+                file=sys.stderr,
+            )
+            sys.exit(2)
+        sys.exit(
+            _document_path(
+                positional[0] if positional else ".",
+                output_format,
+                output,
+                title,
+            )
+        )
+
+    if len(sys.argv) >= 2 and sys.argv[1] == "repl":
+        arguments = sys.argv[2:]
+        debug = False
+        while arguments:
+            argument = arguments.pop(0)
+            if argument == "--debug":
+                debug = True
+            else:
+                print(f"repl: unknown option: {argument}", file=sys.stderr)
+                sys.exit(2)
+        debugger = None
+        if debug:
+            from lang.debugger import Debugger
+            from lang.debugger_frontend import DebuggerFrontend
+
+            def load_source(source_name: str) -> list[str] | None:
+                try:
+                    return Path(source_name).read_text(
+                        encoding="utf-8-sig"
+                    ).splitlines()
+                except (OSError, UnicodeError):
+                    return None
+
+            frontend = DebuggerFrontend(
+                Debugger(lambda event: frontend.on_stop(event)),
+                input_fn=_debug_input,
+                output_fn=lambda text: print(text, file=sys.stderr),
+                source_loader=load_source,
+            )
+            debugger = frontend.debugger
+        run_repl(debugger=debugger)
         return
 
     if len(sys.argv) >= 2 and sys.argv[1] == "run":
@@ -310,18 +475,43 @@ def main():
     if len(sys.argv) >= 2 and sys.argv[1] == "fmt":
         arguments = sys.argv[2:]
         check = False
-        if arguments and arguments[0] in ("--check", "--write"):
-            check = arguments.pop(0) == "--check"
-        if not arguments:
-            print("Usage: py YubaLANG.py fmt [--check|--write] <file.yl|directory>...", file=sys.stderr)
+        config_path: str | None = None
+        positional: list[str] = []
+        while arguments:
+            argument = arguments.pop(0)
+            if argument in ("--check", "--write"):
+                check = argument == "--check"
+            elif argument in ("--config", "-c"):
+                if not arguments:
+                    print("fmt: --config requires a path", file=sys.stderr)
+                    sys.exit(2)
+                config_path = arguments.pop(0)
+            elif argument.startswith("--config="):
+                config_path = argument.split("=", 1)[1]
+            elif argument.startswith("-"):
+                print(f"fmt: unknown option: {argument}", file=sys.stderr)
+                sys.exit(2)
+            else:
+                positional.append(argument)
+        if not positional:
+            print(
+                "Usage: py YubaLANG.py fmt [--check|--write] [--config PATH] "
+                "<file.yl|directory>...",
+                file=sys.stderr,
+            )
             sys.exit(2)
-        sys.exit(_format_paths(arguments, check))
+        sys.exit(_format_paths(positional, check, config_path))
 
     if len(sys.argv) >= 2 and sys.argv[1] == "test":
         arguments = sys.argv[2:]
         filter_pattern = None
         output_format = "text"
         coverage = False
+        jobs = 1
+        timeout = 10.0
+        junit_path = None
+        min_coverage = None
+        debug_events = None
         path = Path("tests/cases")
         positional = []
         while arguments:
@@ -333,8 +523,60 @@ def main():
                 filter_pattern = arguments.pop(0)
             elif argument == "--json":
                 output_format = "json"
+            elif argument == "--tap":
+                output_format = "tap"
             elif argument == "--coverage":
                 coverage = True
+            elif argument in ("--jobs", "-j"):
+                if not arguments:
+                    print("test: --jobs requires a number", file=sys.stderr)
+                    sys.exit(2)
+                try:
+                    jobs = int(arguments.pop(0))
+                except ValueError:
+                    print("test: --jobs requires a number", file=sys.stderr)
+                    sys.exit(2)
+                if jobs < 1:
+                    print("test: --jobs must be at least 1", file=sys.stderr)
+                    sys.exit(2)
+            elif argument == "--timeout":
+                if not arguments:
+                    print("test: --timeout requires seconds", file=sys.stderr)
+                    sys.exit(2)
+                try:
+                    timeout = float(arguments.pop(0))
+                except ValueError:
+                    print("test: --timeout requires seconds", file=sys.stderr)
+                    sys.exit(2)
+                if timeout <= 0:
+                    print("test: --timeout must be positive", file=sys.stderr)
+                    sys.exit(2)
+            elif argument == "--junit":
+                if not arguments:
+                    print("test: --junit requires a path", file=sys.stderr)
+                    sys.exit(2)
+                junit_path = arguments.pop(0)
+            elif argument.startswith("--junit="):
+                junit_path = argument.split("=", 1)[1]
+            elif argument == "--debug-events":
+                if not arguments:
+                    print("test: --debug-events requires a path", file=sys.stderr)
+                    sys.exit(2)
+                debug_events = arguments.pop(0)
+            elif argument.startswith("--debug-events="):
+                debug_events = argument.split("=", 1)[1]
+            elif argument == "--min-coverage":
+                if not arguments:
+                    print("test: --min-coverage requires a percentage", file=sys.stderr)
+                    sys.exit(2)
+                try:
+                    min_coverage = float(arguments.pop(0))
+                except ValueError:
+                    print("test: --min-coverage requires a percentage", file=sys.stderr)
+                    sys.exit(2)
+                if not 0 <= min_coverage <= 100:
+                    print("test: --min-coverage must be between 0 and 100", file=sys.stderr)
+                    sys.exit(2)
             elif argument.startswith("-"):
                 print(f"test: unknown option: {argument}", file=sys.stderr)
                 sys.exit(2)
@@ -342,19 +584,35 @@ def main():
                 positional.append(argument)
         if len(positional) > 1:
             print(
-                "Usage: py YubaLANG.py test [--filter PATTERN] [--json] "
-                "[--coverage] [test-file.yl|test-directory]",
+                "Usage: py YubaLANG.py test [--filter PATTERN] "
+                "[--json|--tap] [--coverage] [--jobs N] [--timeout SECONDS] "
+                "[--junit PATH] [--min-coverage PERCENT] [--debug-events PATH] "
+                "[test-file.yl|test-directory]",
                 file=sys.stderr,
             )
             sys.exit(2)
         if positional:
             path = Path(positional[0])
-        sys.exit(run_tests(path, filter_pattern, output_format, coverage))
+        sys.exit(
+            run_tests(
+                path,
+                filter_pattern,
+                output_format,
+                coverage,
+                jobs,
+                timeout,
+                junit_path,
+                min_coverage,
+                debug_events,
+            )
+        )
 
     if len(sys.argv) < 2:
         print(
             "Usage: py YubaLANG.py <file.yl> [arguments...] | "
             "run [project-directory] [-- arguments...] | repl | --lsp | "
+            "init [directory] | version [--json] | "
+            "doc [--format markdown|html] [--output PATH] [path] | "
             "check [--strict] [--deny-warnings] [--json] <file.yl> | "
             "explain <diagnostic-code> | "
             "debug [--break [file:]line]... <file.yl> | "

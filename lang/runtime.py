@@ -164,6 +164,8 @@ class Runtime:
     debugger: DebugHook | None = None
     coverage: CoverageHook | None = None
     function_invoker: Callable[[str, list[Any], dict[str, Any] | None], Any] | None = None
+    in_test: bool = False
+    test_name: str | None = None
 
     def __post_init__(self) -> None:
         for name in (
