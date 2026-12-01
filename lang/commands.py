@@ -219,6 +219,23 @@ def execute_command(
                 "record create <type> <variable> <field-value>..."
             )
         name = parts[2]
+        type_parameters: tuple[str, ...] = ()
+        generic_separator = name.find("<")
+        if generic_separator >= 0:
+            if not name.endswith(">"):
+                raise SyntaxError(
+                    "Generic record names must end with '<parameters>'."
+                )
+            generic_source = name[generic_separator + 1:-1]
+            type_parameters = tuple(
+                item.strip() for item in generic_source.split(",")
+            )
+            if (
+                not type_parameters
+                or any(not item.isidentifier() for item in type_parameters)
+            ):
+                raise SyntaxError("Generic type parameters must be identifiers.")
+            name = name[:generic_separator]
         if not name.isidentifier() or name in TYPES or name in runtime.records:
             raise ValueError(f"Invalid or already defined record type '{name}'.")
         if len(parts) < 4:
@@ -243,7 +260,10 @@ def execute_command(
                 raise SyntaxError(
                     f"Default value for record field '{field_name}' is missing."
                 )
-            if not runtime.type_is_known(field_type):
+            if (
+                not runtime.type_is_known(field_type)
+                and field_type not in type_parameters
+            ):
                 raise ValueError(f"Unknown type: {field_type}")
             fields[field_name] = format_type(parse_type(field_type))
             if constant_next:
@@ -251,7 +271,9 @@ def execute_command(
                 constant_next = False
             if default_separator:
                 defaults[field_name] = default_source
-        runtime.records[name] = RecordDefinition(fields, defaults, constants)
+        runtime.records[name] = RecordDefinition(
+            fields, defaults, constants, type_parameters
+        )
         return
 
     if command == "enum":
@@ -591,10 +613,26 @@ def _create_record(parts: list[str], runtime: Runtime) -> None:
         raise SyntaxError(
             "Usage: record create <type> <variable> <field-value>..."
         )
-    if parts[2] not in runtime.records:
+    record_token = parts[2]
+    generic_types: tuple[str, ...] = ()
+    if record_token.endswith(">") and "<" in record_token:
+        record_type_name, generic_source = record_token[:-1].split("<", 1)
+        generic_types = tuple(
+            item.strip() for item in generic_source.split(",")
+        )
+    else:
+        record_type_name = record_token
+    if record_type_name not in runtime.records:
         raise ValueError(f"Unknown record type: {parts[2]}")
-    record_type, variable_name = parts[2], parts[3]
+    record_type, variable_name = record_type_name, parts[3]
     definition = runtime.records[record_type]
+    if len(generic_types) != len(definition.type_parameters):
+        if definition.type_parameters:
+            raise TypeError(
+                f"Record '{record_type}' expects "
+                f"{len(definition.type_parameters)} generic type argument(s)."
+            )
+    generic_bindings = dict(zip(definition.type_parameters, generic_types))
     field_names = list(definition.fields)
 
     positional: list[str] = []
@@ -668,6 +706,13 @@ def _create_record(parts: list[str], runtime: Runtime) -> None:
     for field_name in field_names:
         value = values[field_name]
         expected_type = definition.fields[field_name]
+        for parameter_name, concrete in generic_bindings.items():
+            import re
+            expected_type = re.sub(
+                rf"\b{re.escape(parameter_name)}\b",
+                concrete,
+                expected_type,
+            )
         if not runtime.value_matches_type(expected_type, value):
             raise TypeError(
                 f"Field '{field_name}' of record '{record_type}' "
@@ -676,7 +721,26 @@ def _create_record(parts: list[str], runtime: Runtime) -> None:
         if expected_type == "float":
             value = float(value)
         fields[field_name] = value
-    runtime.define_var(variable_name, record_type, RecordValue(record_type, fields))
+    instantiated_type = (
+        f"{record_type}[{', '.join(generic_types)}]"
+        if generic_types else record_type
+    )
+    record_value = RecordValue(record_type, fields)
+    runtime.define_var(variable_name, instantiated_type, record_value)
+    if definition.constructor is not None:
+        from .expressions import _invoke_record_method
+
+        constructor_arguments = tuple(
+            fields[name]
+            for name in definition.constructor.parameters
+            if name in fields
+        )
+        _invoke_record_method(
+            runtime,
+            record_value,
+            definition.constructor,
+            constructor_arguments,
+        )
 
 
 def _execute_utility_command(parts: list[str], runtime: Runtime) -> None:

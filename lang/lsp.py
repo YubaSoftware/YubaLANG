@@ -1486,10 +1486,24 @@ class LanguageServer:
                 tab_size = options.get("tabSize", 4)
                 insert_spaces = options.get("insertSpaces", True)
                 indent = tab_size if insert_spaces else 4
+                requested = params.get("range", {})
+                start_line = requested.get("start", {}).get("line", 0)
+                end_line = requested.get("end", {}).get(
+                    "line", len(source.splitlines()) - 1
+                )
+                lines = source.splitlines()
+                start_line = max(0, min(start_line, len(lines)))
+                end_line = max(start_line, min(end_line, len(lines) - 1))
                 try:
-                    formatted = format_source(
-                        source, FormatterConfig(indent=int(indent))
-                    )
+                    selected = "\n".join(lines[start_line:end_line + 1])
+                    formatted_selected = format_source(
+                        selected, FormatterConfig(indent=int(indent))
+                    ).rstrip("\n")
+                    formatted_lines = formatted_selected.split("\n")
+                    lines[start_line:end_line + 1] = formatted_lines
+                    formatted = "\n".join(lines)
+                    if source.endswith("\n"):
+                        formatted += "\n"
                 except (FormatError, ValueError):
                     formatted = source
                 if formatted != source:

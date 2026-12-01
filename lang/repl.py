@@ -16,6 +16,9 @@ _OPEN_BLOCKS = {
     "loop": "endloop",
     "try": "endtry",
     "match": "endmatch",
+    "record method": "endmethod",
+    "record constructor": "endconstructor",
+    "defer": "enddefer",
 }
 _HELP = (
     ":help                 Show REPL commands.\n"
@@ -269,6 +272,20 @@ def run_repl(
                 expected_closers.append(_OPEN_BLOCKS["func"])
             elif command == "func" and len(parts) >= 3 and parts[1:3] == ["private", "define"]:
                 expected_closers.append(_OPEN_BLOCKS["func"])
+            elif (
+                command == "record"
+                and len(parts) >= 2
+                and parts[1] == "method"
+            ):
+                expected_closers.append(_OPEN_BLOCKS["record method"])
+            elif (
+                command == "record"
+                and len(parts) >= 2
+                and parts[1] == "constructor"
+            ):
+                expected_closers.append(_OPEN_BLOCKS["record constructor"])
+            elif command == "defer" and len(parts) == 1:
+                expected_closers.append(_OPEN_BLOCKS["defer"])
             elif command == "if":
                 expected_closers.append(_OPEN_BLOCKS["if"])
             elif command == "loop":

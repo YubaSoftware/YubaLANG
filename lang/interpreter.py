@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .commands import evaluate_condition, execute_command
+from .conversion import parse_value
 from .diagnostics import format_diagnostic
 from .expressions import evaluate_expression
 from .packages import (
@@ -26,6 +27,7 @@ from .patterns import (
 )
 from .error_values import error_value_for, kind_matches
 from .runtime import (
+    GeneratorValue,
     LanguageException,
     RecordValue,
     Runtime,
@@ -116,7 +118,15 @@ def _invoke_function(
     runtime: Runtime,
     keyword_arguments: dict[str, Any] | None = None,
 ) -> Any:
-    resolved_name = runtime.resolve_function(name)
+    explicit_types: tuple[str, ...] = ()
+    call_name = name
+    if "<" in name and name.endswith(">"):
+        base_name, generic_source = name[:-1].split("<", 1)
+        call_name = base_name
+        explicit_types = tuple(
+            item.strip() for item in generic_source.split(",")
+        )
+    resolved_name = runtime.resolve_function(call_name)
     if resolved_name is None:
         if "." in name:
             alias, function_name = name.split(".", 1)
@@ -136,6 +146,25 @@ def _invoke_function(
     function = runtime.get_function(resolved_name)
     if function is None:
         raise ValueError(f"Function '{name}' is not defined.")
+    generic_bindings: dict[str, str] = {}
+    if function.type_parameters:
+        if len(explicit_types) not in (0, len(function.type_parameters)):
+            raise TypeError(
+                f"Function '{call_name}' expects "
+                f"{len(function.type_parameters)} generic type argument(s)."
+            )
+        for index, parameter_name in enumerate(function.type_parameters):
+            if explicit_types:
+                generic_bindings[parameter_name] = explicit_types[index]
+    def substitute_type(type_source: str) -> str:
+        result = type_source
+        for parameter_name, concrete in generic_bindings.items():
+            result = re.sub(
+                rf"\b{re.escape(parameter_name)}\b",
+                concrete,
+                result,
+            )
+        return result
     keyword_arguments = keyword_arguments or {}
     if function.variadic_parameter is None and len(arguments) > len(function.parameters):
         raise TypeError(
@@ -169,7 +198,16 @@ def _invoke_function(
         parameter: value for parameter, value in function.defaults.items()
         if parameter not in bound_arguments
     })
+    if not explicit_types:
+        for parameter_name, expected_type in function.parameter_types.items():
+            if parameter_name not in bound_arguments:
+                continue
+            for type_parameter in function.type_parameters:
+                if type_parameter in re.findall(r"[A-Za-z_]\w*", expected_type):
+                    inferred = runtime.type_name(bound_arguments[parameter_name])
+                    generic_bindings[type_parameter] = inferred
     for parameter, expected_type in function.parameter_types.items():
+        expected_type = substitute_type(expected_type)
         if parameter in bound_arguments and not runtime.value_matches_type(
             expected_type, bound_arguments[parameter]
         ):
@@ -187,9 +225,9 @@ def _invoke_function(
             bound_arguments[parameter] = float(bound_arguments[parameter])
     local_scope = {
         parameter: {
-            "type": function.parameter_types.get(
-                parameter, _type_of(bound_arguments[parameter])
-            ),
+            "type": substitute_type(function.parameter_types[parameter])
+            if parameter in function.parameter_types
+            else _type_of(bound_arguments[parameter]),
             "value": bound_arguments[parameter],
         }
         for parameter in function.parameters
@@ -221,6 +259,10 @@ def _invoke_function(
     call_source, call_line = runtime.current_location
     runtime.call_stack.append((name, call_source, call_line))
     try:
+        runtime.deferred_actions.append([])
+        if function.is_generator:
+            runtime.in_generator = True
+            runtime.yield_values = []
         execute_lines(
             function.body,
             runtime,
@@ -228,33 +270,57 @@ def _invoke_function(
             function.line_numbers or None,
             function.namespace or None,
         )
+        if function.is_generator:
+            return GeneratorValue(tuple(runtime.yield_values))
     except ReturnException as result:
-        if function.return_type is not None and not runtime.value_matches_type(
-            function.return_type, result.value
+        return_type = (
+            substitute_type(function.return_type)
+            if function.return_type is not None else None
+        )
+        if return_type is not None and not runtime.value_matches_type(
+            return_type, result.value
         ):
             actual_type = _type_of(result.value)
             raise TypeError(
-                f"Function '{name}' must return '{function.return_type}', "
+                f"Function '{name}' must return '{return_type}', "
                 f"got '{actual_type}'."
             )
         if (
-            function.return_type == "float"
+            return_type == "float"
             and isinstance(result.value, int)
             and not isinstance(result.value, bool)
         ):
             result.value = float(result.value)
         return result.value if result.has_value else None
     finally:
+        runtime.in_generator = False
+        actions = (
+            runtime.deferred_actions.pop()
+            if runtime.deferred_actions else []
+        )
+        defer_error: BaseException | None = None
+        for action in reversed(actions):
+            try:
+                action()
+            except BaseException as error:
+                if defer_error is None:
+                    defer_error = error
         runtime.call_stack.pop()
         runtime.function_call_depth -= 1
         runtime.current_namespaces.pop()
         runtime.function_scope_starts = caller_function_scope_starts
         runtime.scopes = caller_scopes
-    if function.return_type is not None and not runtime.value_matches_type(
-        function.return_type, None
+        if defer_error is not None:
+            raise defer_error
+    return_type = (
+        substitute_type(function.return_type)
+        if function.return_type is not None else None
+    )
+    if return_type is not None and not runtime.value_matches_type(
+        return_type, None
     ):
         raise TypeError(
-            f"Function '{name}' must return '{function.return_type}', got 'none'."
+            f"Function '{name}' must return '{return_type}', got 'none'."
         )
     return None
 
@@ -263,11 +329,14 @@ def _execute_function_call(parts: list[str], runtime: Runtime) -> None:
     if len(parts) < 3:
         raise SyntaxError("Usage: func call <name> [arguments] [-> destination]")
     name = parts[2]
-    if runtime.resolve_function(name) is None:
+    call_name = name
+    if "<" in name and name.endswith(">"):
+        call_name = name[:-1].split("<", 1)[0]
+    if runtime.resolve_function(call_name) is None:
         variable = runtime.get_var(name)
         if variable is not None and isinstance(variable["value"], FunctionReference):
             name = variable["value"].name
-    if runtime.resolve_function(name) is None:
+    if runtime.resolve_function(call_name) is None:
         if "." in name:
             alias, function_name = name.split(".", 1)
             namespace = runtime.module_aliases.get(alias, alias)
@@ -302,7 +371,11 @@ def _execute_function_call(parts: list[str], runtime: Runtime) -> None:
     if destination is not None:
         if result is None:
             raise ValueError(f"Function '{name}' did not return a value.")
-        runtime.assign_var(destination, result)
+        existing = runtime.get_var(destination)
+        if existing is None:
+            runtime.define_var(destination, runtime.type_name(result), result)
+        else:
+            runtime.assign_var(destination, result)
 
 
 def _module_file(module_name: str, runtime: Runtime, source_name: str) -> Path:
@@ -679,6 +752,72 @@ def execute_lines(
                     if len(parts) > 1 else None
                 )
                 raise ReturnException(value, has_value=len(parts) > 1)
+            if command == "yield":
+                value = (
+                    evaluate_expression(" ".join(parts[1:]), runtime)
+                    if len(parts) > 1 else None
+                )
+                if not runtime.in_generator:
+                    raise SyntaxError("yield is only valid inside a generator function.")
+                runtime.yield_values.append(value)
+                index += 1
+                continue
+            if command == "defer" and len(parts) == 1:
+                body = []
+                body_line_numbers = []
+                depth = 1
+                index += 1
+                while index < len(lines):
+                    nested = lines[index].strip()
+                    try:
+                        nested_parts = _split(nested) if nested else []
+                    except SyntaxError:
+                        nested_parts = []
+                    if nested_parts and nested_parts[0] == "defer":
+                        depth += 1
+                    elif nested == "enddefer":
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    body.append(lines[index])
+                    body_line_numbers.append(line_numbers[index])
+                    index += 1
+                if index == len(lines):
+                    raise SyntaxError("Missing enddefer for defer block.")
+                if not runtime.deferred_actions:
+                    runtime.deferred_actions.append([])
+                deferred_body = list(body)
+                deferred_lines = list(body_line_numbers)
+                runtime.deferred_actions[-1].append(
+                    lambda: execute_lines(
+                        deferred_body,
+                        runtime,
+                        source_name,
+                        deferred_lines,
+                        namespace,
+                    )
+                )
+                index += 1
+                continue
+            if command == "defer":
+                if len(parts) != 3 or parts[1] != "close":
+                    raise SyntaxError("Usage: defer close <resource-variable>")
+                variable_name = parts[2]
+                variable = runtime.get_var(variable_name)
+                if variable is None:
+                    raise ValueError(f"Variable '{variable_name}' is not defined.")
+                resource = variable["value"]
+                if not hasattr(resource, "close"):
+                    raise TypeError(
+                        f"Variable '{variable_name}' is not a resource."
+                    )
+                if not runtime.deferred_actions:
+                    runtime.deferred_actions.append([])
+                runtime.deferred_actions[-1].append(
+                    lambda resource=resource: runtime.close_resource(resource)
+                )
+                index += 1
+                continue
             if command == "break":
                 raise BreakException()
             if command == "continue":
@@ -837,6 +976,16 @@ def execute_lines(
                 name_index = 3 if is_private else 2
                 declaration_index = name_index + 1
                 function_name = parts[name_index]
+                type_parameters: tuple[str, ...] = ()
+                generic_separator = function_name.find("<")
+                if generic_separator >= 0:
+                    if not function_name.endswith(">"):
+                        raise SyntaxError("Generic function names must end with '<parameters>'.")
+                    generic_source = function_name[generic_separator + 1:-1]
+                    type_parameters = tuple(item.strip() for item in generic_source.split(","))
+                    if not type_parameters or any(not item.isidentifier() for item in type_parameters):
+                        raise SyntaxError("Generic type parameters must be identifiers.")
+                    function_name = function_name[:generic_separator]
                 parameters = []
                 defaults = {}
                 variadic_parameter = None
@@ -851,7 +1000,11 @@ def execute_lines(
                     return_type = format_type(
                         parse_type(" ".join(declarations[return_index + 1:]))
                     )
-                    if not runtime.type_is_known(return_type):
+                    return_parameter = return_type
+                    if (
+                        not runtime.type_is_known(return_parameter)
+                        and return_parameter not in type_parameters
+                    ):
                         raise ValueError(f"Unknown type: {return_type}")
                     declarations = declarations[:return_index]
                 for declaration_index, declaration in enumerate(declarations):
@@ -869,7 +1022,10 @@ def execute_lines(
                         variadic_parameter = parameter
                         if type_separator:
                             parameter_type = format_type(parse_type(parameter_type))
-                            if not runtime.type_is_known(parameter_type):
+                            if (
+                                not runtime.type_is_known(parameter_type)
+                                and parameter_type not in type_parameters
+                            ):
                                 raise ValueError(f"Unknown type: {parameter_type}")
                             parameter_types[parameter] = parameter_type
                         continue
@@ -881,7 +1037,10 @@ def execute_lines(
                         )
                     if type_separator:
                         parameter_type = format_type(parse_type(parameter_type))
-                        if not runtime.type_is_known(parameter_type):
+                        if (
+                            not runtime.type_is_known(parameter_type)
+                            and parameter_type not in type_parameters
+                        ):
                             raise ValueError(f"Unknown type: {parameter_type}")
                         parameter_types[parameter] = parameter_type
                     if separator:
@@ -932,10 +1091,16 @@ def execute_lines(
                         if runtime.function_scope_starts else 1:
                     ]
                 )
+                is_generator = any(
+                    (line.strip().split(maxsplit=1)[0] if line.strip() else "")
+                    == "yield"
+                    for line in body
+                )
                 function = UserFunction(
                     parameters, body, source_name, body_line_numbers,
                     namespace or "", defaults, variadic_parameter,
                     parameter_types, return_type, closure_scopes,
+                    type_parameters, is_generator,
                 )
                 if closure_scopes:
                     if is_private:
@@ -971,6 +1136,97 @@ def execute_lines(
 
             elif command == "func" and len(parts) >= 3 and parts[1] == "call":
                 _execute_function_call(parts, runtime)
+
+            elif (
+                command == "record"
+                and len(parts) >= 4
+                and parts[1] in ("method", "constructor")
+            ):
+                kind = parts[1]
+                record_type = parts[2]
+                if record_type not in runtime.records:
+                    raise ValueError(f"Unknown record type: {record_type}")
+                if kind == "method":
+                    if len(parts) < 4:
+                        raise SyntaxError(
+                            "Usage: record method <Type> <name> [parameters]"
+                        )
+                    method_name = parts[3]
+                    declarations = parts[4:]
+                    terminator = "endmethod"
+                else:
+                    method_name = "__init__"
+                    declarations = parts[3:]
+                    terminator = "endconstructor"
+                if not method_name.isidentifier():
+                    raise SyntaxError("Record method names must be identifiers.")
+                parameters = []
+                parameter_types = {}
+                defaults = {}
+                optional_seen = False
+                return_type = None
+                if "->" in declarations:
+                    arrow = declarations.index("->")
+                    if arrow == len(declarations) - 1:
+                        raise SyntaxError("A method return type must follow '->'.")
+                    return_type = format_type(
+                        parse_type(" ".join(declarations[arrow + 1:]))
+                    )
+                    declarations = declarations[:arrow]
+                for declaration in declarations:
+                    parameter, separator, default_value = declaration.partition("=")
+                    parameter, type_separator, parameter_type = parameter.partition(":")
+                    if not parameter.isidentifier():
+                        raise SyntaxError(
+                            "Method parameters must be name[:type] or name[:type]=value."
+                        )
+                    if type_separator:
+                        parameter_type = format_type(parse_type(parameter_type))
+                        if not runtime.type_is_known(parameter_type):
+                            raise ValueError(f"Unknown type: {parameter_type}")
+                        parameter_types[parameter] = parameter_type
+                    if separator:
+                        optional_seen = True
+                        defaults[parameter] = (
+                            parse_value(default_value, parameter_type, runtime)
+                            if type_separator else resolve(default_value, runtime)
+                        )
+                    elif optional_seen:
+                        raise SyntaxError(
+                            "Required method parameters must precede default parameters."
+                        )
+                    parameters.append(parameter)
+                body = []
+                body_line_numbers = []
+                depth = 1
+                index += 1
+                while index < len(lines):
+                    nested = lines[index].strip()
+                    if nested == terminator:
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    body.append(lines[index])
+                    body_line_numbers.append(line_numbers[index])
+                    index += 1
+                if index == len(lines):
+                    raise SyntaxError(f"Missing {terminator} for record {kind}.")
+                method = UserFunction(
+                    parameters,
+                    body,
+                    source_name,
+                    body_line_numbers,
+                    namespace or "",
+                    defaults,
+                    None,
+                    parameter_types,
+                    return_type,
+                )
+                definition = runtime.records[record_type]
+                if kind == "method":
+                    definition.methods[method_name] = method
+                else:
+                    definition.constructor = method
 
             elif command == "import":
                 _execute_import(parts, runtime, source_name)
@@ -1129,12 +1385,18 @@ def run_file(
         pass
     finally:
         try:
-            runtime.close_resources()
+            if runtime.deferred_actions:
+                actions = runtime.deferred_actions.pop()
+                for action in reversed(actions):
+                    action()
         finally:
-            if collector is not None and coverage_path:
-                from .coverage import write_coverage
+            try:
+                runtime.close_resources()
+            finally:
+                if collector is not None and coverage_path:
+                    from .coverage import write_coverage
 
-                write_coverage(coverage_path, collector)
+                    write_coverage(coverage_path, collector)
     return runtime
 
 

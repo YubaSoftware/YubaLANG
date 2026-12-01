@@ -5,7 +5,7 @@ import operator
 import re
 from typing import Any, Callable
 
-from .runtime import LambdaValue, RecordValue, Runtime
+from .runtime import LambdaValue, RecordValue, Runtime, UserFunction
 
 
 _STRING_METHODS = frozenset({
@@ -167,10 +167,80 @@ def _describe(value: Any) -> str:
     return type(value).__name__
 
 
-def _method(receiver: Any, name: str) -> Callable[..., Any]:
+def _invoke_record_method(
+    runtime: Runtime,
+    receiver: RecordValue,
+    method: UserFunction,
+    arguments: tuple[Any, ...],
+) -> Any:
+    if len(arguments) > len(method.parameters) and method.variadic_parameter is None:
+        raise TypeError(
+            f"Record method expects {len(method.parameters)} argument(s), "
+            f"but got {len(arguments)}."
+        )
+    if len(arguments) < len(method.parameters):
+        missing = [
+            parameter
+            for parameter in method.parameters[len(arguments):]
+            if parameter not in method.defaults
+        ]
+        if missing:
+            raise TypeError(
+                f"Record method is missing required argument(s): "
+                f"{', '.join(missing)}."
+            )
+    bound = dict(zip(method.parameters, arguments))
+    for parameter, value in method.defaults.items():
+        bound.setdefault(parameter, value)
+    from .interpreter import ReturnException, execute_lines
+
+    with runtime.scope():
+        runtime.define_var("self", receiver.record_type, receiver)
+        for parameter, value in bound.items():
+            expected = method.parameter_types.get(parameter)
+            if expected is not None and not runtime.value_matches_type(expected, value):
+                raise TypeError(
+                    f"Record method parameter '{parameter}' requires type "
+                    f"'{expected}'."
+                )
+            runtime.define_var(
+                parameter,
+                expected or runtime.type_name(value),
+                value,
+            )
+        try:
+            execute_lines(
+                method.body,
+                runtime,
+                method.source_name,
+                method.line_numbers or None,
+                method.namespace or None,
+            )
+        except ReturnException as result:
+            if method.return_type is not None:
+                if not runtime.value_matches_type(method.return_type, result.value):
+                    raise TypeError(
+                        f"Record method must return '{method.return_type}'."
+                    )
+            return result.value if result.has_value else None
+    if method.return_type is not None:
+        if not runtime.value_matches_type(method.return_type, None):
+            raise TypeError(
+                f"Record method must return '{method.return_type}'."
+            )
+    return None
+
+
+def _method(runtime: Runtime, receiver: Any, name: str) -> Callable[..., Any]:
     if isinstance(receiver, RecordValue):
+        definition = runtime.records.get(receiver.record_type)
+        if definition is not None and name in definition.methods:
+            method = definition.methods[name]
+            return lambda *arguments: _invoke_record_method(
+                runtime, receiver, method, arguments
+            )
         raise AttributeError(
-            f"Record methods are not supported; '{name}' is not a record field."
+            f"Record '{receiver.record_type}' has no method '{name}'."
         )
     if isinstance(receiver, str):
         allowed = _STRING_METHODS
@@ -199,6 +269,8 @@ def _method(receiver: Any, name: str) -> Callable[..., Any]:
 def _validate_mutation(
     runtime: Runtime, receiver: Any, name: str, arguments: list[Any]
 ) -> None:
+    if isinstance(receiver, RecordValue):
+        return
     if name == "append" and arguments:
         runtime.validate_container_mutation(receiver, [*receiver, arguments[0]])
     elif name == "insert" and len(arguments) >= 2:
@@ -704,7 +776,7 @@ def evaluate_expression(source: str, runtime: Runtime) -> Any:
                 arguments, keyword_arguments = _call_arguments(
                     node, lambda item: evaluate(item, local_values)
                 )
-                method = _method(receiver, node.func.attr)
+                method = _method(runtime, receiver, node.func.attr)
                 _validate_mutation(
                     runtime, receiver, node.func.attr, arguments
                 )
@@ -731,7 +803,7 @@ def evaluate_expression(source: str, runtime: Runtime) -> Any:
                     arguments, keyword_arguments = _call_arguments(
                         node, lambda item: evaluate(item, local_values)
                     )
-                    method = _method(receiver, node.func.attr)
+                    method = _method(runtime, receiver, node.func.attr)
                     _validate_mutation(
                         runtime, receiver, node.func.attr, arguments
                     )

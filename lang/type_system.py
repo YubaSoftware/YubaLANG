@@ -144,6 +144,8 @@ def is_known_type(spec: TypeSpec, records: set[str]) -> bool:
             (arity is None or arity == len(spec.arguments))
             and all(is_known_type(item, records) for item in spec.arguments)
         )
+    if spec.name in records:
+        return all(is_known_type(item, records) for item in spec.arguments)
     return not spec.arguments and (
         spec.name in {
             "int", "float", "string", "bool", "none", "list", "dict",

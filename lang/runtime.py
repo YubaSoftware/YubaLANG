@@ -48,6 +48,9 @@ class RecordDefinition:
     fields: dict[str, str]
     defaults: dict[str, str] = field(default_factory=dict)
     constants: set[str] = field(default_factory=set)
+    type_parameters: tuple[str, ...] = field(default_factory=tuple)
+    methods: dict[str, "UserFunction"] = field(default_factory=dict)
+    constructor: "UserFunction | None" = None
 
 
 @dataclass
@@ -115,6 +118,29 @@ class UserFunction:
     parameter_types: dict[str, str] = field(default_factory=dict)
     return_type: str | None = None
     closure_scopes: tuple[dict[str, dict[str, Any]], ...] = ()
+    type_parameters: tuple[str, ...] = field(default_factory=tuple)
+    is_generator: bool = False
+
+
+@dataclass
+class GeneratorValue:
+    """An eager YubaLANG generator value backed by collected yield results."""
+
+    values: tuple[Any, ...]
+    index: int = 0
+
+    def __iter__(self) -> "GeneratorValue":
+        return self
+
+    def __next__(self) -> Any:
+        if self.index >= len(self.values):
+            raise StopIteration
+        value = self.values[self.index]
+        self.index += 1
+        return value
+
+    def close(self) -> None:
+        self.index = len(self.values)
 
 
 @dataclass
@@ -166,6 +192,10 @@ class Runtime:
     function_invoker: Callable[[str, list[Any], dict[str, Any] | None], Any] | None = None
     in_test: bool = False
     test_name: str | None = None
+    generic_bindings: dict[str, str] = field(default_factory=dict)
+    yield_values: list[Any] = field(default_factory=list)
+    in_generator: bool = False
+    deferred_actions: list[list[Callable[[], None]]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         for name in (
@@ -284,10 +314,21 @@ class Runtime:
     @contextmanager
     def scope(self) -> Iterator[None]:
         self.scopes.append({})
+        self.deferred_actions.append([])
         try:
             yield
         finally:
+            actions = self.deferred_actions.pop() if self.deferred_actions else []
+            first_error: BaseException | None = None
+            for action in reversed(actions):
+                try:
+                    action()
+                except BaseException as error:
+                    if first_error is None:
+                        first_error = error
             self.scopes.pop()
+            if first_error is not None:
+                raise first_error
 
     @contextmanager
     def global_scope(self) -> Iterator[None]:
