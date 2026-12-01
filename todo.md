@@ -128,54 +128,54 @@ are in the [feature backlog](docs/roadmap/features.md).
 
 ### Documentation
 
-- [x] Add `###` doc comments with parameter, return, and error sections, and
+- [ ] Add `###` doc comments with parameter, return, and error sections, and
   surface them in hover.
-- [x] Add `YubaLANG doc` generating Markdown and HTML API documentation for a
+- [ ] Add `YubaLANG doc` generating Markdown and HTML API documentation for a
   file, directory, or project.
-- [x] Add a diagnostic reference page and a syntax/built-in cheat sheet.
-- [x] Keep the versioned reference, master reference, migration notes, release
+- [ ] Add a diagnostic reference page and a syntax/built-in cheat sheet.
+- [ ] Keep the versioned reference, master reference, migration notes, release
   notes, installation guide, and examples current as each item lands.
 
 ### REPL and formatter
 
-- [x] Add REPL history, completion, `:type`, `:doc`, and `:load`/`:save`.
-- [x] Add a formatter configuration file for indentation, line width, and
+- [ ] Add REPL history, completion, `:type`, `:doc`, and `:load`/`:save`.
+- [ ] Add a formatter configuration file for indentation, line width, and
   comment handling.
-- [x] Format doc comments and define stable comment-attachment rules.
-- [x] Add formatter idempotence and fuzz tests over the example catalog.
+- [ ] Format doc comments and define stable comment-attachment rules.
+- [ ] Add formatter idempotence and fuzz tests over the example catalog.
 
 ### Language server
 
-- [x] Add `textDocument/formatting` and `textDocument/rangeFormatting`.
-- [x] Add semantic tokens, folding ranges, document highlights, and inlay hints.
-- [x] Add call hierarchy and completion snippets.
-- [x] Add doc-comment hover and signature-help documentation.
-- [x] Add code actions and refactors: add import, extract variable/function, and
+- [ ] Add `textDocument/formatting` and `textDocument/rangeFormatting`.
+- [ ] Add semantic tokens, folding ranges, document highlights, and inlay hints.
+- [ ] Add call hierarchy and completion snippets.
+- [ ] Add doc-comment hover and signature-help documentation.
+- [ ] Add code actions and refactors: add import, extract variable/function, and
   implement record.
-- [x] Add multi-root workspace support and workspace-wide record-field rename.
+- [ ] Add multi-root workspace support and workspace-wide record-field rename.
 
 ### Debugger
 
-- [x] Add conditional breakpoints and watch expressions.
-- [x] Add expression evaluation in a stopped frame.
-- [x] Add exception breakpoints and a machine-readable event stream.
-- [x] Allow the debugger to attach to test runs and the REPL.
+- [ ] Add conditional breakpoints and watch expressions.
+- [ ] Add expression evaluation in a stopped frame.
+- [ ] Add exception breakpoints and a machine-readable event stream.
+- [ ] Allow the debugger to attach to test runs and the REPL.
 
 ### Test runner
 
-- [x] Add an in-language `test`/`expect` block format alongside output-based
+- [ ] Add an in-language `test`/`expect` block format alongside output-based
   tests.
-- [x] Add name filtering, `--jobs` parallel runs, and per-test timeouts.
-- [x] Add setup/teardown hooks scoped to a file and to a directory.
-- [x] Add JUnit XML and TAP output.
-- [x] Add `--min-coverage` thresholds and branch coverage, keeping the default
+- [ ] Add name filtering, `--jobs` parallel runs, and per-test timeouts.
+- [ ] Add setup/teardown hooks scoped to a file and to a directory.
+- [ ] Add JUnit XML and TAP output.
+- [ ] Add `--min-coverage` thresholds and branch coverage, keeping the default
   report shape unchanged.
 
 ### Command line
 
-- [x] Add `YubaLANG init [directory]` for a minimal runnable project.
-- [x] Add `YubaLANG version --json`.
-- [x] Add `--color`/`NO_COLOR` handling for diagnostics and reports.
+- [ ] Add `YubaLANG init [directory]` for a minimal runnable project.
+- [ ] Add `YubaLANG version --json`.
+- [ ] Add `--color`/`NO_COLOR` handling for diagnostics and reports.
 
 ## Milestone 5 - Projects and distribution
 
