@@ -66,6 +66,22 @@ The stdio protocol and workspace index are exercised by
 `py -m unittest tests.test_lsp` and `py tools/smoke_lsp.py`; real-editor smoke
 testing requires a desktop editor session and is not automated in CI.
 
+For a manual diagnostic smoke test, open
+[`tests/fixtures/lsp/manual_smoke.yl`](../../tests/fixtures/lsp/manual_smoke.yl)
+in the configured workspace. The editor should report one `type-mismatch`
+diagnostic on the assignment. The workspace settings in
+[`.vscode/settings.json`](../../.vscode/settings.json) provide the Generic LSP
+Client command and language association. The final manual release smoke result
+is recorded only after the diagnostic is observed in the editor; protocol tests
+alone do not count as that gate.
+
+The current Windows desktop attempt used VS Code with Generic LSP Client (v2)
+0.2.1. The fixture remained in Plain Text mode and no `type-mismatch`
+diagnostic appeared, so this is not a passing smoke test. The generic client
+requires an editor language mode that registers the configured `yubalang`
+language identifier; the client settings alone did not establish that mode in
+this environment.
+
 ## Supported features
 
 - Open, full-document and ranged change, and close notifications.

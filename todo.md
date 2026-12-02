@@ -36,8 +36,8 @@ are in the [feature backlog](docs/roadmap/features.md).
   methods; `loop for` iteration and destructuring; enums, `match`/`case`, type
   aliases, lambdas, `define const`, immutable record fields, compound
   assignment, optional chaining, null-coalescing, and `*`/`**` unpacking.
-  Generics, record methods, generators, and cleanup/defer remain deferred with
-  documented rationale.
+  Generics, record methods and constructors, eager generators, and scoped
+  `defer` are also implemented.
 
 ## Milestone 1 - Language ergonomics
 
@@ -190,8 +190,8 @@ are in the [feature backlog](docs/roadmap/features.md).
   type rule, and diagnostic, including invalid programs.
 - [ ] Add runnable examples and documentation links for every new feature.
 - [ ] Run CI on Windows, Linux, and macOS with Python 3.10 through 3.13.
-- [ ] Add benchmark regression thresholds to CI using representative workloads.
-- [ ] Add parser, formatter, and evaluator fuzz tests with minimized failure
+- [x] Add benchmark regression thresholds to CI using representative workloads.
+- [x] Add parser, formatter, and evaluator fuzz tests with minimized failure
   cases.
 - [ ] Complete a manual desktop-editor LSP smoke test and record the tested
   client configuration.
@@ -199,6 +199,15 @@ are in the [feature backlog](docs/roadmap/features.md).
   compatibility matrix only after the release gates pass.
 - [ ] Confirm the documentation index, README, and roadmap links match the
   shipped release.
+
+> Local validation passes on Python 3.13 and 3.14 (290 tests each), the
+> formatter check, and the benchmark gate. The latest remote matrix is for
+> commit `8a26cc1` and fails the defer-order regression on every platform; it
+> predates the current local commits, so the matrix still needs a run on this
+> work. The VS Code smoke fixture is currently Plain Text and shows no
+> diagnostic, so the manual editor gate remains open. The conformance and
+> example gates also remain open until every documented rule and 1.4 feature
+> has an explicit test/example mapping.
 
 ## Deferred with documented rationale
 

@@ -32,6 +32,13 @@ def _path_from_file_uri(uri):
 
 
 class LanguageServerTests(unittest.TestCase):
+    def test_manual_editor_smoke_fixture_has_expected_diagnostic(self):
+        fixture = (
+            Path(__file__).parent / "fixtures" / "lsp" / "manual_smoke.yl"
+        )
+        diagnostics = analyze_document(fixture.read_text(encoding="utf-8"))
+        self.assertEqual([item["code"] for item in diagnostics], ["type-mismatch"])
+
     def test_initialize_advertises_editor_features(self):
         server = LanguageServer()
         response, _ = server.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize"})

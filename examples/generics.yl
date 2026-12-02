@@ -1,0 +1,11 @@
+func define identity<T> value:T -> T
+    return value
+endfunc
+
+define var answer: int = 0
+func call identity<int> 42 -> answer
+text output answer
+
+record define Box<T> value:T
+record create Box<int> wrapped 42
+text output wrapped.value

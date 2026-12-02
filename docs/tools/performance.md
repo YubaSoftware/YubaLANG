@@ -24,17 +24,31 @@ Python build, platform, and options. These measurements are baselines, not
 performance guarantees, and the function-call workload does not represent
 every YubaLANG program.
 
-A small 3-run sample on Windows 11 with Python 3.14.0 and 500 workload
-iterations produced these medians:
+A CI-sized regression check runs the same five interpreter workloads with
+three samples and 500 iterations:
+
+```powershell
+py -3 tools\benchmark.py --runs 3 --iterations 500 --check
+```
+
+The check compares median in-process execution time against deliberately
+conservative ceilings: 0.15 s for function calls and arithmetic, 0.25 s for
+collections, and 0.08 s for each runnable example. Process startup and traced
+memory remain visible in the report but are not gated because they are more
+host-dependent. The check is run on every OS/Python entry in CI; rerun it with
+the same runtime before comparing results.
+
+A 3-run sample on Windows 11 with Python 3.13.15 and 500 workload iterations
+produced these medians:
 
 | Workload | Process time | Interpreter time | Peak traced allocations |
 | --- | ---: | ---: | ---: |
-| Startup | 0.1484 s | 0.0008 s | 4,018,131 bytes |
-| Function calls | 0.1495 s | 0.0017 s | 4,018,366 bytes |
-| Arithmetic | 0.1888 s | 0.0016 s | 4,018,259 bytes |
-| Collections | 0.1531 s | 0.0052 s | 4,769,377 bytes |
-| Example functions | 0.1555 s | 0.0006 s | 4,018,687 bytes |
-| Example collections | 0.1496 s | 0.0005 s | 4,018,884 bytes |
+| Startup | 0.4826 s | 0.0007 s | 8,817,243 bytes |
+| Function calls | 0.4770 s | 0.0105 s | 9,078,179 bytes |
+| Arithmetic | 0.4006 s | 0.0105 s | 9,078,179 bytes |
+| Collections | 0.3341 s | 0.0202 s | 9,688,778 bytes |
+| Example functions | 0.4306 s | 0.0018 s | 9,078,756 bytes |
+| Example collections | 0.3972 s | 0.0016 s | 9,078,711 bytes |
 
 This sample is a smoke baseline from one machine, not evidence that a
 different dispatch strategy or bytecode would improve representative

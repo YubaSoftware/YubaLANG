@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from lang.diagnostic_codes import list_diagnostics
 from lang.syntax import parse_line
 
 
@@ -22,6 +23,10 @@ DOCUMENTED_EXAMPLES = (
     "standard_library_data.yl",
     Path("modules") / "main.yl",
     Path("testing") / "smoke.yl",
+    "generics.yl",
+    "record_methods.yl",
+    "generators.yl",
+    "defer.yl",
 )
 
 
@@ -42,7 +47,7 @@ class DocumentationTests(unittest.TestCase):
             r"^```hl[ \t]*\r?\n(.*?)^```[ \t]*$",
             re.MULTILINE | re.DOTALL,
         )
-        for documentation in sorted((REPOSITORY_ROOT / "docs").glob("*.md")):
+        for documentation in sorted((REPOSITORY_ROOT / "docs").rglob("*.md")):
             text = documentation.read_text(encoding="utf-8")
             for example_number, match in enumerate(language_fence.finditer(text), 1):
                 first_line = text.count("\n", 0, match.start(1)) + 1
@@ -55,6 +60,32 @@ class DocumentationTests(unittest.TestCase):
                         line=first_line + offset,
                     ):
                         parse_line(line, str(documentation), first_line + offset)
+
+    def test_documentation_links_resolve(self):
+        markdown_files = [REPOSITORY_ROOT / "README.md"]
+        markdown_files.extend(sorted((REPOSITORY_ROOT / "docs").rglob("*.md")))
+        link_pattern = re.compile(r"\]\(([^)]+)\)")
+        for markdown_file in markdown_files:
+            text = markdown_file.read_text(encoding="utf-8")
+            for target in link_pattern.findall(text):
+                if target.startswith(("https://", "http://", "mailto:", "#")):
+                    continue
+                relative_path = target.split("#", 1)[0].replace("\\", "/")
+                if not relative_path:
+                    continue
+                linked_file = (markdown_file.parent / relative_path).resolve()
+                with self.subTest(document=markdown_file, target=target):
+                    self.assertTrue(linked_file.exists(), f"Missing link target: {linked_file}")
+
+    def test_diagnostic_reference_lists_every_registered_code(self):
+        reference = (
+            REPOSITORY_ROOT / "docs" / "features" / "diagnostics.md"
+        ).read_text(encoding="utf-8")
+        documented = set(
+            re.findall(r"\|\s*`([a-z]+(?:-[a-z]+)+)`\s*\|", reference)
+        )
+        registered = {diagnostic.code for diagnostic in list_diagnostics()}
+        self.assertEqual(documented, registered)
 
     def test_runnable_documented_examples_pass_the_output_runner(self):
         for relative_path in DOCUMENTED_EXAMPLES:

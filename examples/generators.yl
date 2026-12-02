@@ -1,0 +1,10 @@
+func define values -> iterator
+    loop for item in [1, 2, 3]
+        yield item
+    endloop
+endfunc
+
+func call values -> generated
+loop for item in generated
+    text output item
+endloop

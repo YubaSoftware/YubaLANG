@@ -112,8 +112,9 @@ literals. A literal may contain variable references. Expression-bearing
 commands support parentheses, unary `+`, `-`, and `not`, arithmetic
 `+`, `-`, `*`, `/`, `//`, `%`, and `**`, comparisons, and boolean `and`/`or`
 with defined precedence. F-strings and single-target list comprehensions with
-optional `if` filters are supported. The `range` built-in is available in
-expressions; general function calls remain statement commands.
+optional `if` filters are supported. User-defined and imported functions can
+be called in expressions; `func call` remains available when a call's result
+is discarded.
 
 ## Variables and types
 
@@ -503,10 +504,10 @@ endfunc
 define var predicate: (int)->bool = is_positive
 ```
 
-YubaLANG does not currently have general arithmetic expressions: arithmetic
-commands print their results. Typed function annotations enforce parameter
-and return values; typed function references can be used by `map` and
-`filter`.
+Generic functions declare type parameters after the function name and accept
+explicit type arguments in `func call`; runtime inference is limited to
+annotated parameters. Typed function annotations enforce parameter and return
+values; typed function references can be used by `map` and `filter`.
 
 ## Records
 
@@ -538,8 +539,13 @@ work with records. Construction and mutation check declared field types, with
 integer-to-float widening for `float` fields. Same-type records compare
 structurally. Assigning a record aliases the same mutable value. A `const` marker
 before a field declaration makes that field immutable after construction, so
-`setattr` reports `constant-reassignment`. Record methods, inheritance, and
-code-running constructors remain unspecified.
+`setattr` reports `constant-reassignment`. Generic records use type parameters after the record name, for example
+`record define Box<T> value:T`, and a concrete type argument can be supplied
+when constructing a value. `record constructor` runs its body during
+construction, and `record method` defines instance methods callable with
+attribute-call syntax. Inheritance remains unspecified. See the
+[generic example](../examples/generics.yl) and
+[record method example](../examples/record_methods.yl).
 
 ## Enums and matching
 
@@ -576,6 +582,11 @@ and has no `else`.
 
 User-defined generics, record methods, eager generators/`yield`, and
 language-level cleanup/defer blocks are implemented in 1.4.
+Generators collect yielded values when called and can be iterated with
+`loop for`; they are not lazy. `defer` blocks run in reverse registration order
+when their enclosing function or file finishes. Runnable samples are in the
+[generator](../examples/generators.yl) and [defer](../examples/defer.yl)
+examples.
 
 ## Errors, assertions, and cleanup
 
@@ -648,6 +659,8 @@ Projects use `yuba.json` and `yuba.lock.json`. YubaLANG 1.4 accepts manifests
 targeting runtime 1.2, 1.3, or 1.4 and reads lockfile formats 1, 2, and 3. Format 1
 records direct dependencies, format 2 records path/Git dependency graphs, and
 format 3 records registry releases, artifact hashes, and the complete graph.
+Manifests may declare required capabilities in `features` and use a YubaLANG
+runtime range such as `">=1.4 <2.0"`; both are checked before execution.
 YubaLANG's package commands write format 2 for path/Git dependencies; YubaPKG
 writes format 3 and resolves path, Git, and registry dependencies. YubaLANG
 can validate and import already-installed registry packages from a format-3
@@ -669,8 +682,13 @@ YubaLANG package install
 YubaLANG package update [name]
 YubaLANG package list
 YubaLANG package check
+YubaLANG package verify
 YubaLANG package remove <name>
 ```
+
+`package verify` is offline: it checks lock consistency and verifies cached
+registry artifact hashes and installed package trees. It does not resolve or
+download dependencies.
 
 `YubaLANG run [project-directory] [-- arguments...]` runs the manifest entry
 point and checks installed dependencies when the project declares them.

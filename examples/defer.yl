@@ -1,0 +1,10 @@
+func define cleanup
+    defer
+    text output "second"
+    enddefer
+    defer
+    text output "first"
+    enddefer
+endfunc
+
+func call cleanup

@@ -1,0 +1,17 @@
+[
+  {
+    "kind": "parser",
+    "source": "text output \"unterminated",
+    "error": "Invalid command quoting"
+  },
+  {
+    "kind": "formatter",
+    "source": "if true\ntext output 'open'\n",
+    "error": "missing endif"
+  },
+  {
+    "kind": "evaluator",
+    "source": "define var result: int = 1 / 0",
+    "error": "division by zero"
+  }
+]

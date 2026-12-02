@@ -18,6 +18,10 @@ paths in an example resolve from that directory.
 | [Standard-library data](../../examples/standard_library_data.yl) | CSV, URL, and SHA-256 utilities. |
 | [Modules](../../examples/modules/main.yl) | Importing and calling a namespaced local module. |
 | [Testing](../../examples/testing/smoke.yl) | A minimal output fixture for `YubaLANG test`. |
+| [Generics](../../examples/generics.yl) | Generic functions and generic records. |
+| [Record methods](../../examples/record_methods.yl) | A record constructor and instance method. |
+| [Generators](../../examples/generators.yl) | Yielding values for collection iteration. |
+| [Deferred cleanup](../../examples/defer.yl) | LIFO cleanup with `defer` blocks. |
 | [C ABI](../../examples/ffi_add.yl) | Calling a native C function. See the [C ABI guide](../features/c-abi.md) to build the library for your platform. |
 
 Run the testing example with `YubaLANG test examples/testing`. The

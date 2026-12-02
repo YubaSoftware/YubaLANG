@@ -21,6 +21,16 @@ sys.path.insert(0, str(ROOT))
 from lang.interpreter import run_file
 
 
+# Conservative interpreter-time ceilings for the fixed 500-iteration CI load.
+EXECUTION_LIMITS_SECONDS = {
+    "function_calls": 0.15,
+    "arithmetic": 0.15,
+    "collections": 0.25,
+    "example_functions": 0.08,
+    "example_collections": 0.08,
+}
+
+
 def _positive_int(value: str) -> int:
     number = int(value)
     if number < 1:
@@ -75,12 +85,30 @@ def _measure_execution(source_path: Path, runs: int) -> list[float]:
     return samples
 
 
+def _threshold_failures(results: dict) -> list[str]:
+    failures = []
+    for workload, limit in EXECUTION_LIMITS_SECONDS.items():
+        median = results["execution_seconds"][workload]["median"]
+        if median > limit:
+            failures.append(
+                f"{workload}: {median:.6f}s exceeds {limit:.6f}s"
+            )
+    return failures
+
+
 def main(arguments: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=_positive_int, default=5)
     parser.add_argument("--iterations", type=_positive_int, default=1000)
     parser.add_argument("--json", action="store_true", help="print machine-readable results")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="fail when interpreter-time medians exceed the CI regression limits",
+    )
     options = parser.parse_args(arguments)
+    if options.check and options.iterations != 500:
+        parser.error("--check requires --iterations 500")
 
     function_workload = (
         "func define noop\n"
@@ -149,6 +177,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
             for name, values in execution_samples.items()
         },
     }
+    threshold_failures = _threshold_failures(results) if options.check else []
+    if options.check:
+        results["threshold_failures"] = threshold_failures
     if options.json:
         print(json.dumps(results, indent=2))
     else:
@@ -165,7 +196,12 @@ def main(arguments: Sequence[str] | None = None) -> int:
                 f"execution median {execution['median']:.6f}s, "
                 f"peak traced {peak_memory[name]} bytes"
             )
-    return 0
+        if options.check:
+            for failure in threshold_failures:
+                print(f"Benchmark threshold exceeded: {failure}", file=sys.stderr)
+            if not threshold_failures:
+                print("Benchmark regression thresholds passed.")
+    return 1 if threshold_failures else 0
 
 
 if __name__ == "__main__":
