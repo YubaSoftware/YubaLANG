@@ -788,15 +788,20 @@ def execute_lines(
                     runtime.deferred_actions.append([])
                 deferred_body = list(body)
                 deferred_lines = list(body_line_numbers)
-                runtime.deferred_actions[-1].append(
-                    lambda: execute_lines(
+                def defer_action(
+                    deferred_body=deferred_body,
+                    deferred_lines=deferred_lines,
+                    source_name=source_name,
+                    namespace=namespace,
+                ):
+                    execute_lines(
                         deferred_body,
                         runtime,
                         source_name,
                         deferred_lines,
                         namespace,
                     )
-                )
+                runtime.deferred_actions[-1].append(defer_action)
                 index += 1
                 continue
             if command == "defer":

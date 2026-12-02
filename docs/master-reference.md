@@ -574,8 +574,8 @@ wildcard. A match with no matching case and no `else` reports
 static checker reports `non-exhaustive-match` when an enum match omits variants
 and has no `else`.
 
-User-defined generics, record methods, generators/`yield`, and language-level
-cleanup/defer blocks are not supported in 1.4.
+User-defined generics, record methods, eager generators/`yield`, and
+language-level cleanup/defer blocks are implemented in 1.4.
 
 ## Errors, assertions, and cleanup
 
@@ -828,8 +828,9 @@ trusted libraries. See the [C ABI guide](features/c-abi.md).
   chaining, null-coalescing, and `*`/`**` unpacking. Static inference is
   conservative, and dynamic values may evade static diagnostics while remaining
   subject to runtime checks.
-- There is no bytecode compiler, project build command, user-defined generics,
-  record methods or inheritance, generators, or asynchronous runtime.
+- There is no bytecode compiler, project build command, record inheritance,
+  or asynchronous runtime. User-defined generics, record methods, code-running
+  constructors, generators, and defer blocks are implemented by the interpreter.
 - Resources registered with the runtime, including file iterators and the
   resources behind standard-library handles, are closed deterministically in
   reverse order. Use `close` for a file or iterator and the module's close
@@ -860,8 +861,8 @@ The 1.4 design remains interpreter-only: the measured workloads do not show
 that a bytecode target is needed, and distribution is handled by standalone
 executables. Concurrency and asynchronous execution remain deferred until
 cancellation, error propagation, scheduling, and shared-state rules are
-designed. Records gained field defaults and named construction; record methods,
-inheritance, and code-running constructors still require a separate proposal.
+designed. Records gained field defaults and named construction, methods, and
+code-running constructors; inheritance remains outside 1.4.
 The current package workflow does not build generated code or native
 dependencies into application bundles; that scope remains gated on concrete
 distribution needs. The C ABI remains the only native extension boundary; no

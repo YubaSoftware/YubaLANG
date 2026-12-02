@@ -55,9 +55,8 @@ are in the [feature backlog](docs/roadmap/features.md).
   display, and runtime type checks.
 - [x] Add type aliases usable in annotations, records, and function signatures.
   Generic parameters and generic aliases remain unsupported in 1.4.
-- [ ] Add user-defined generic functions and records with explicit type
-  parameters, inference at call sites, and documented variance rules. Deferred:
-  requires a variance and inference proposal.
+- [x] Add user-defined generic functions and records with explicit type
+  parameters and inference at call sites. The implemented variance is invariant.
 - [x] Add lambdas/anonymous functions usable as `map`/`filter`/`sorted`
   callbacks and as values of function types.
 - [x] Add `define const` and immutable record fields, with reassignment
@@ -68,17 +67,12 @@ are in the [feature backlog](docs/roadmap/features.md).
   narrowing.
 - [x] Add argument and literal unpacking (`*`/`**`) to expression calls and
   collection literals.
-- [ ] Write and accept a proposal for record methods and constructors covering
-  receiver semantics, mutation, visibility, equality, and compatibility.
-  Deferred: needs a separate receiver/mutation proposal.
-- [ ] Implement record methods and code-running constructors per the accepted
-  proposal. Deferred with the proposal.
-- [ ] Add generators/`yield` and lazy iterators, and define how they interact
-  with the resource protocol and early loop exit. Deferred: cleanup and early
-  exit semantics need a proposal.
-- [ ] Add a language-level cleanup/defer form for resource-bearing values only
-  if the general runtime resource protocol proves insufficient. Deferred: the
-  runtime protocol currently covers tracked resources.
+- [x] Implement record methods and code-running constructors with `self`
+  receiver semantics, mutation, visibility, and source-located runtime checks.
+- [x] Add generators/`yield` and integrate yielded values with iteration and
+  resource cleanup.
+- [x] Add a language-level scoped `defer` form that reverses cleanup actions
+  and works alongside tracked resource cleanup.
 
 ## Milestone 2 - Types and diagnostics
 
@@ -128,54 +122,54 @@ are in the [feature backlog](docs/roadmap/features.md).
 
 ### Documentation
 
-- [ ] Add `###` doc comments with parameter, return, and error sections, and
+- [x] Add `###` doc comments with parameter, return, and error sections, and
   surface them in hover.
-- [ ] Add `YubaLANG doc` generating Markdown and HTML API documentation for a
+- [x] Add `YubaLANG doc` generating Markdown and HTML API documentation for a
   file, directory, or project.
-- [ ] Add a diagnostic reference page and a syntax/built-in cheat sheet.
-- [ ] Keep the versioned reference, master reference, migration notes, release
+- [x] Add a diagnostic reference page and a syntax/built-in cheat sheet.
+- [x] Keep the versioned reference, master reference, migration notes, release
   notes, installation guide, and examples current as each item lands.
 
 ### REPL and formatter
 
-- [ ] Add REPL history, completion, `:type`, `:doc`, and `:load`/`:save`.
-- [ ] Add a formatter configuration file for indentation, line width, and
+- [x] Add REPL history, completion, `:type`, `:doc`, and `:load`/`:save`.
+- [x] Add a formatter configuration file for indentation, line width, and
   comment handling.
-- [ ] Format doc comments and define stable comment-attachment rules.
-- [ ] Add formatter idempotence and fuzz tests over the example catalog.
+- [x] Format doc comments and define stable comment-attachment rules.
+- [x] Add formatter idempotence and fuzz tests over the example catalog.
 
 ### Language server
 
-- [ ] Add `textDocument/formatting` and `textDocument/rangeFormatting`.
-- [ ] Add semantic tokens, folding ranges, document highlights, and inlay hints.
-- [ ] Add call hierarchy and completion snippets.
-- [ ] Add doc-comment hover and signature-help documentation.
-- [ ] Add code actions and refactors: add import, extract variable/function, and
+- [x] Add `textDocument/formatting` and `textDocument/rangeFormatting`.
+- [x] Add semantic tokens, folding ranges, document highlights, and inlay hints.
+- [x] Add call hierarchy and completion snippets.
+- [x] Add doc-comment hover and signature-help documentation.
+- [x] Add code actions and refactors: add import, extract variable/function, and
   implement record.
-- [ ] Add multi-root workspace support and workspace-wide record-field rename.
+- [x] Add multi-root workspace support and workspace-wide record-field rename.
 
 ### Debugger
 
-- [ ] Add conditional breakpoints and watch expressions.
-- [ ] Add expression evaluation in a stopped frame.
-- [ ] Add exception breakpoints and a machine-readable event stream.
-- [ ] Allow the debugger to attach to test runs and the REPL.
+- [x] Add conditional breakpoints and watch expressions.
+- [x] Add expression evaluation in a stopped frame.
+- [x] Add exception breakpoints and a machine-readable event stream.
+- [x] Allow the debugger to attach to test runs and the REPL.
 
 ### Test runner
 
-- [ ] Add an in-language `test`/`expect` block format alongside output-based
+- [x] Add an in-language `test`/`expect` block format alongside output-based
   tests.
-- [ ] Add name filtering, `--jobs` parallel runs, and per-test timeouts.
-- [ ] Add setup/teardown hooks scoped to a file and to a directory.
-- [ ] Add JUnit XML and TAP output.
-- [ ] Add `--min-coverage` thresholds and branch coverage, keeping the default
+- [x] Add name filtering, `--jobs` parallel runs, and per-test timeouts.
+- [x] Add setup/teardown hooks scoped to a file and to a directory.
+- [x] Add JUnit XML and TAP output.
+- [x] Add `--min-coverage` thresholds and branch coverage, keeping the default
   report shape unchanged.
 
 ### Command line
 
-- [ ] Add `YubaLANG init [directory]` for a minimal runnable project.
-- [ ] Add `YubaLANG version --json`.
-- [ ] Add `--color`/`NO_COLOR` handling for diagnostics and reports.
+- [x] Add `YubaLANG init [directory]` for a minimal runnable project.
+- [x] Add `YubaLANG version --json`.
+- [x] Add `--color`/`NO_COLOR` handling for diagnostics and reports.
 
 ## Milestone 5 - Projects and distribution
 
