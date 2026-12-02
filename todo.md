@@ -1,15 +1,14 @@
 # YubaLANG 1.4 roadmap
 
-Status: **in progress.** This checklist is the working 1.4 plan and the canonical
-list of 1.4 work. Checked items are delivered in the repository today. Unchecked
-items are scheduled for 1.4 and may still change as their proposals land. Keep
-YubaLANG runtime responsibilities separate from YubaPKG package resolution and
-installation.
+Status: **complete.** This checklist is the canonical record of YubaLANG 1.4
+work. Checked items are delivered and validated; unchecked items are explicitly
+deferred beyond 1.4. Keep YubaLANG runtime responsibilities separate from YubaPKG
+package resolution and installation.
 
 The narrative roadmap, sequencing, and exit criteria are in
-[docs/roadmap/1.4.md](docs/roadmap/1.4.md). The 1.4 release notes describe only
-the delivered subset; the long-term candidates that remain outside 1.4 and 1.5
-are in the [feature backlog](docs/roadmap/features.md).
+[docs/roadmap/1.4.md](docs/roadmap/1.4.md). Final release details are in the
+[1.4 release notes](docs/releases/1.4-release-notes.md); long-term candidates
+outside 1.4 and 1.5 are in the [feature backlog](docs/roadmap/features.md).
 
 ## Delivered so far
 
@@ -189,26 +188,26 @@ are in the [feature backlog](docs/roadmap/features.md).
 - [x] Add a conformance suite covering every documented grammar rule, built-in,
   type rule, and diagnostic, including invalid programs.
 - [x] Add runnable examples and documentation links for every new feature.
-- [ ] Run CI on Windows, Linux, and macOS with Python 3.10 through 3.13.
+- [x] Run CI on Windows, Linux, and macOS with Python 3.10 through 3.14.
 - [x] Add benchmark regression thresholds to CI using representative workloads.
 - [x] Add parser, formatter, and evaluator fuzz tests with minimized failure
   cases.
 - [x] Complete a manual desktop-editor LSP smoke test and record the tested
   client configuration.
-- [ ] Finalize 1.4 release notes, the 1.3-to-1.4 migration guide, and the
+- [x] Finalize 1.4 release notes, the 1.3-to-1.4 migration guide, and the
   compatibility matrix only after the release gates pass.
-- [ ] Confirm the documentation index, README, and roadmap links match the
+- [x] Confirm the documentation index, README, and roadmap links match the
   shipped release.
 
-> Local validation passes on Windows with Python 3.14: 294 tests (one skipped),
-> the example/fixture formatter check, and the benchmark regression gate. The
-> latest remote matrix, run `46803592150`, passed Windows, Linux, and macOS on
-> Python 3.10 through 3.14 for baseline commit `6ad1c9a`; it predates the
-> current local changes, so rerun the matrix on this diff before finalizing the
-> release documentation. The manual VS Code smoke test passed with Generic LSP
-> Client (v2) 0.2.1 using the built-in `plaintext` language ID; the fixture's
-> `type-mismatch` appeared in the Problems panel. See the tested configuration
-> in `docs/tools/language-server.md`.
+> Local validation passed on Windows with Python 3.13 and 3.14: 294 tests (one
+> skipped), formatting, and benchmark thresholds. GitHub Actions run
+> [#46807362211](https://github.com/YubaSoftware/YubaLANG/actions/runs/46807362211)
+> passed on commit `bbc37cb`, including Windows, Linux, and macOS with Python
+> 3.10 through 3.14, the standalone package build, and YubaPKG integration. The
+> manual VS Code smoke test passed with Generic LSP Client (v2) 0.2.1 using the
+> built-in `plaintext` language ID; the fixture's `type-mismatch` appeared in
+> the Problems panel. See the tested configuration in
+> `docs/tools/language-server.md`.
 
 ## Deferred with documented rationale
 

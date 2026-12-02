@@ -13,7 +13,11 @@ dependencies.
 ## Compatibility matrix
 
 This table describes the compatibility contract exercised for the 1.4
-release and YubaPKG 0.1.0:
+release and YubaPKG 0.1.0. The cross-platform CI, package-build, and YubaPKG
+integration checks passed in
+[run #46807362211](https://github.com/YubaSoftware/YubaLANG/actions/runs/46807362211)
+on commit `bbc37cb`; this includes Windows, Linux, and macOS with Python 3.10
+through 3.14.
 
 | Tool/runtime | Manifest targets accepted | Lock formats read | Format written | Package behavior |
 | --- | --- | --- | --- | --- |

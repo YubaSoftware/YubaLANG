@@ -4,9 +4,9 @@ Use this page to find a guide by task. The [master reference](master-reference.m
 is the consolidated reference for the current language, runtime, and tools.
 The [1.4 language reference](1.4-docs.md) describes the versioned language
 specification; consult the [1.3 to 1.4 migration notes](releases/1.4-migration.md)
-when updating code from 1.3. YubaLANG 1.4 is still in progress: the reference
-documents implemented behavior, and planned work is tracked in the
-[1.4 roadmap](roadmap/1.4.md).
+when updating code from 1.3. YubaLANG 1.4 is complete; the reference documents
+the shipped behavior, and future work is tracked in the
+[1.5 roadmap](roadmap/1.5.md).
 
 Supporting documents are grouped into `guides/`, `features/`, `projects/`,
 `tools/`, `setup/`, and `releases/`. The versioned language reference and
@@ -58,8 +58,8 @@ master reference remain at the top level.
 
 ## Roadmap
 
-- [YubaLANG 1.4 roadmap](roadmap/1.4.md): in-progress language ergonomics,
-  diagnostics, standard-library, and tooling work. The working checklist is
+- [YubaLANG 1.4 roadmap](roadmap/1.4.md): delivered language ergonomics,
+  diagnostics, standard-library, and tooling work. The completed checklist is
   [todo.md](../todo.md).
 - [YubaLANG 1.5 roadmap](roadmap/1.5.md): planned interpreter speed, bytecode
   execution, async concurrency, and FFI v2.
