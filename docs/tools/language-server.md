@@ -69,11 +69,11 @@ testing requires a desktop editor session and is not automated in CI.
 For a manual diagnostic smoke test, open
 [`tests/fixtures/lsp/manual_smoke.yl`](../../tests/fixtures/lsp/manual_smoke.yl)
 in the configured workspace. The editor should report one `type-mismatch`
-diagnostic on the assignment. The workspace settings in
-[`.vscode/settings.json`](../../.vscode/settings.json) provide the Generic LSP
-Client command and language association. The final manual release smoke result
-is recorded only after the diagnostic is observed in the editor; protocol tests
-alone do not count as that gate.
+diagnostic on the assignment. The settings above are workspace-specific and
+should be added to the user's local VS Code settings; they are not tracked in
+the repository. The final manual release smoke result is recorded only after the
+diagnostic is observed in the editor; protocol tests alone do not count as that
+gate.
 
 The manual Windows smoke test used VS Code with Generic LSP Client (v2) 0.2.1.
 The workspace maps `.yl` files to VS Code's built-in `plaintext` language ID
