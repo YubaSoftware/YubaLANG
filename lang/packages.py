@@ -16,7 +16,34 @@ LOCK_VERSION = 2
 REGISTRY_LOCK_VERSION = 3
 SUPPORTED_LOCK_VERSIONS = frozenset({1, LOCK_VERSION, REGISTRY_LOCK_VERSION})
 SUPPORTED_YUBALANG = "1.4"
+RUNTIME_VERSION = "1.4.0"
 COMPATIBLE_YUBALANG_VERSIONS = {"1.2", "1.3", SUPPORTED_YUBALANG}
+SUPPORTED_FEATURES = frozenset({
+    "generics",
+    "record-methods",
+    "generators",
+    "defer",
+    "match",
+    "enums",
+    "type-aliases",
+    "lambdas",
+    "regex",
+    "glob",
+    "archive",
+    "sqlite",
+    "tempfile",
+    "uuid",
+    "decimal",
+    "statistics",
+    "logging",
+    "terminal",
+    "env",
+    "ffi",
+    "lsp",
+    "coverage",
+    "debugger",
+    "doc-comments",
+})
 PACKAGE_CACHE = Path(".yuba") / "packages"
 _PACKAGE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]*\Z")
 _COMMIT_ID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
@@ -59,12 +86,45 @@ def read_manifest(root: Path) -> dict[str, Any]:
     for field in ("name", "version", "entry", "yubalang"):
         if not isinstance(data.get(field), str) or not data[field]:
             raise PackageError(f"Manifest '{path}' requires a non-empty '{field}' string.")
-    if data["yubalang"] not in COMPATIBLE_YUBALANG_VERSIONS:
-        supported = ", ".join(sorted(COMPATIBLE_YUBALANG_VERSIONS))
+    if data["yubalang"] in COMPATIBLE_YUBALANG_VERSIONS:
+        runtime_matches = True
+    else:
+        try:
+            runtime_matches = _satisfies_runtime_requirement(
+                RUNTIME_VERSION, data["yubalang"]
+            )
+        except ValueError as error:
+            raise PackageError(
+                f"Manifest '{path}' has invalid 'yubalang' requirement "
+                f"'{data['yubalang']}': {error}"
+            ) from error
+    if not runtime_matches:
         raise PackageError(
             f"Manifest '{path}' requires YubaLANG {data['yubalang']}; "
-            f"this runtime supports {supported}."
+            f"this runtime is {RUNTIME_VERSION}; "
+            f"this runtime supports "
+            f"{', '.join(sorted(COMPATIBLE_YUBALANG_VERSIONS))}."
         )
+    features = data.setdefault("features", [])
+    if not isinstance(features, list):
+        raise PackageError(f"Manifest '{path}' field 'features' must be an array.")
+    normalized_features: list[str] = []
+    for feature in features:
+        if not isinstance(feature, str) or not re.fullmatch(
+            r"[A-Za-z][A-Za-z0-9_-]*", feature
+        ):
+            raise PackageError(
+                f"Manifest '{path}' has an invalid feature name: {feature!r}"
+            )
+        if feature not in SUPPORTED_FEATURES:
+            raise PackageError(
+                f"Manifest '{path}' requires unsupported capability '{feature}'. "
+                f"This YubaLANG runtime provides: "
+                f"{', '.join(sorted(SUPPORTED_FEATURES))}"
+            )
+        if feature not in normalized_features:
+            normalized_features.append(feature)
+    data["features"] = normalized_features
     dependencies = data.setdefault("dependencies", {})
     if not isinstance(dependencies, dict):
         raise PackageError(f"Manifest '{path}' field 'dependencies' must be an object.")
@@ -123,6 +183,42 @@ _SEMVER_PATTERN = re.compile(
     r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
     r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\Z"
 )
+
+
+def _parse_runtime_version(value: str) -> tuple[int, int, int]:
+    match = re.fullmatch(r"(0|[1-9]\d*)(?:\.(0|[1-9]\d*))?(?:\.(0|[1-9]\d*))?", value)
+    if match is None:
+        raise ValueError(f"Invalid runtime version '{value}'.")
+    return (
+        int(match.group(1)),
+        int(match.group(2) or 0),
+        int(match.group(3) or 0),
+    )
+
+
+def _satisfies_runtime_requirement(version_text: str, requirement: str) -> bool:
+    version = _parse_runtime_version(version_text)
+    requirement = requirement.strip()
+    if requirement in ("*", ""):
+        return bool(requirement == "*" or requirement == "")
+    tokens = re.split(r"[\s,]+", requirement)
+    for token in tokens:
+        match = re.fullmatch(r"(>=|<=|>|<|=)?([0-9]+(?:\.[0-9]+){0,2})", token)
+        if match is None:
+            raise ValueError(f"Invalid runtime version requirement '{requirement}'.")
+        operator = match.group(1) or "="
+        target = _parse_runtime_version(match.group(2))
+        if operator == "=" and version != target:
+            return False
+        if operator == ">=" and version < target:
+            return False
+        if operator == "<=" and version > target:
+            return False
+        if operator == ">" and version <= target:
+            return False
+        if operator == "<" and version >= target:
+            return False
+    return True
 
 
 def _parse_semver(value: Any) -> tuple[int, int, int, tuple[int | str, ...]]:
@@ -615,6 +711,40 @@ def check(root: Path) -> None:
     _check(root.resolve(), [])
 
 
+def verify(root: Path) -> None:
+    """Verify manifest/lock consistency and all cached registry artifacts."""
+    root = root.resolve()
+    check(root)
+    lock = read_lockfile(root)
+    for name, entry in lock["dependencies"].items():
+        if not isinstance(entry, dict):
+            raise PackageError(f"Lockfile entry for '{name}' is malformed.")
+        resolved = entry.get("resolved")
+        if not isinstance(resolved, dict):
+            continue
+        if "sha256" in resolved:
+            digest = resolved["sha256"]
+            archive = root / ".yuba" / "artifacts" / f"{digest}.tar.gz"
+            if not archive.is_file():
+                raise PackageError(
+                    f"Registry artifact for '{name}' is not cached."
+                )
+            if _sha256_file(archive) != digest:
+                raise PackageError(
+                    f"Registry artifact for '{name}' failed SHA-256 verification."
+                )
+            dependency_root = root / ".yuba" / "packages" / name
+            tree_digest = resolved.get("tree_sha256")
+            if (
+                not dependency_root.is_dir()
+                or not isinstance(tree_digest, str)
+                or _registry_tree_sha256(dependency_root) != tree_digest
+            ):
+                raise PackageError(
+                    f"Installed registry package '{name}' is missing or modified."
+                )
+
+
 def _check(
     root: Path,
     package_stack: list[str],
@@ -780,7 +910,7 @@ def _parse_add(args: list[str]) -> tuple[str, dict[str, str]]:
 def run_package_command(arguments: list[str]) -> int:
     if not arguments:
         print(
-            "Usage: YubaLANG package <init|add|remove|install|update|list|check> "
+            "Usage: YubaLANG package <init|add|remove|install|update|list|check|verify> "
             "[arguments]",
             file=sys.stderr,
         )
@@ -808,6 +938,7 @@ def run_package_command(arguments: list[str]) -> int:
                     "version": "0.1.0",
                     "entry": "main.yl",
                     "yubalang": SUPPORTED_YUBALANG,
+                    "features": [],
                     "dependencies": {},
                 },
             )
@@ -885,6 +1016,11 @@ def run_package_command(arguments: list[str]) -> int:
                 raise PackageError("Usage: YubaLANG package check")
             check(root)
             print("Manifest, lockfile, and installed dependencies are consistent.")
+        elif command == "verify":
+            if args:
+                raise PackageError("Usage: YubaLANG package verify")
+            verify(root)
+            print("Manifest, lockfile, and cached artifacts are verified.")
         else:
             raise PackageError(f"Unknown package command: {command}")
     except PackageError as error:

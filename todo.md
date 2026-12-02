@@ -173,15 +173,16 @@ are in the [feature backlog](docs/roadmap/features.md).
 
 ## Milestone 5 - Projects and distribution
 
-- [ ] Record a manifest `features` list so projects can declare required
+- [x] Record a manifest `features` list so projects can declare required
   capabilities.
-- [ ] Validate `yubalang` version ranges such as `>=1.4 <2.0` and report clear
+- [x] Validate `yubalang` version ranges such as `>=1.4 <2.0` and report clear
   incompatibility errors.
-- [ ] Add offline `YubaLANG package verify` for lockfile and artifact hashes.
-- [ ] Generate project API documentation from doc comments.
-- [ ] Update the YubaLANG/YubaPKG compatibility matrix and package tests for the
+- [x] Add offline `YubaLANG package verify` for lockfile and artifact hashes.
+- [x] Generate project API documentation from doc comments.
+- [x] Update the YubaLANG/YubaPKG compatibility matrix and package tests for the
   1.4 manifest changes.
-- [ ] Coordinate any lockfile format change with YubaPKG before implementation.
+- [x] Coordinate any lockfile format change with YubaPKG before implementation;
+  no format change was needed for 1.4.
 
 ## Milestone 6 - Quality and release
 

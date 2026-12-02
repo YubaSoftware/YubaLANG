@@ -25,6 +25,10 @@ Accepting a manifest version does not make newer language syntax available in
 an older runtime. Package metadata is the registry publisher's compatibility
 claim; the runtime verifies the locked package identity and content, not that
 the package source actually obeys the declared language-version target.
+The optional `features` list is capability metadata checked by YubaLANG 1.4,
+and `yubalang` may be an exact supported release or a range such as
+`>=1.4 <2.0`. Format changes remain coordinated: YubaLANG 1.4 keeps format 3
+for registry imports and adds no fourth lockfile format.
 
 The bundled `std.*` modules are supplied by the YubaLANG runtime and are not
 package dependencies. They work with YubaLANG and YubaPKG projects without
@@ -48,6 +52,7 @@ manifest has the following fields:
   "version": "0.1.0",
   "entry": "main.yl",
   "yubalang": "1.4",
+  "features": ["generics", "record-methods", "generators", "defer"],
   "dependencies": {}
 }
 ```
@@ -57,6 +62,12 @@ are named packages whose source is either a relative path or a Git URL.
 YubaLANG 1.4 accepts manifests targeting versions `1.2`, `1.3`, and `1.4`;
 projects initialized by YubaLANG 1.4 target `"yubalang": "1.4"`. The current YubaPKG
 release also supports both manifest versions.
+
+The optional `features` array declares capabilities the project requires.
+Unknown or unavailable capabilities cause an actionable manifest error.
+The `yubalang` field also accepts runtime ranges, for example
+`">=1.4 <2.0"`. Ranges are matched against the running YubaLANG release
+before execution.
 
 ```json
 {
@@ -115,6 +126,7 @@ YubaLANG package update
 YubaLANG package update text_utils
 YubaLANG package list
 YubaLANG package check
+YubaLANG package verify
 YubaLANG package remove text_utils
 YubaLANG run [project-directory] -- first second
 ```
@@ -158,6 +170,8 @@ packages. YubaLANG runtime imports accept registry lock entries but do not
 perform registry resolution or downloads. Use `yubapkg package install` to
 update the lock and install artifacts. Format-1 and format-2 locks are upgraded
 by YubaPKG; YubaLANG's own path/Git installer continues to write format 2.
+`package verify` performs the offline consistency check and additionally
+verifies every cached registry artifact SHA-256 and installed package tree.
 
 ## Import modules
 

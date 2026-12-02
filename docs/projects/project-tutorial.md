@@ -16,7 +16,9 @@ YubaLANG package init hello_app
 ```
 
 YubaLANG 1.4 creates manifests targeting runtime 1.4. Manifests targeting
-runtime 1.2 or 1.3 are also accepted.
+runtime 1.2 or 1.3 are also accepted. A manifest may declare
+`"features": ["generics", "record-methods", "generators", "defer"]`, and
+`"yubalang": ">=1.4 <2.0"` is accepted as a runtime compatibility range.
 
 Replace `hello_library/main.yl` with:
 

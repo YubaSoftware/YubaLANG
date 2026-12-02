@@ -10,8 +10,10 @@ from pathlib import Path
 from lang.packages import (
     PackageError,
     _satisfies_requirement,
+    _satisfies_runtime_requirement,
     check,
     install,
+    verify,
 )
 
 
@@ -48,6 +50,37 @@ def write_package(root: Path, name: str, source: str) -> None:
 
 
 class PackageManagerTests(unittest.TestCase):
+    def test_runtime_version_ranges_and_manifest_features(self):
+        cases = (
+            ("1.4.0", ">=1.4 <2.0", True),
+            ("1.4.0", ">=1.5", False),
+            ("1.4.0", "=1.4", True),
+            ("1.3.9", ">=1.4", False),
+        )
+        for version, requirement, expected in cases:
+            with self.subTest(version=version, requirement=requirement):
+                self.assertEqual(
+                    _satisfies_runtime_requirement(version, requirement),
+                    expected,
+                )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_package(root, "sample", 'text output "ok"\n')
+            manifest_path = root / "yuba.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest["yubalang"] = ">=1.4 <2.0"
+            manifest["features"] = ["generics", "generators"]
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            from lang.packages import read_manifest
+
+            parsed = read_manifest(root)
+            self.assertEqual(parsed["features"], ["generics", "generators"])
+
+            manifest["features"] = ["unsupported-capability"]
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaisesRegex(PackageError, "unsupported capability"):
+                read_manifest(root)
+
     def test_registry_lock_requirement_matches_semver_ranges(self):
         cases = (
             ("1.4.0", "^1.2.3", True),
@@ -77,6 +110,45 @@ class PackageManagerTests(unittest.TestCase):
             parsed = json.loads((project / "yuba.json").read_text(encoding="utf-8"))
             self.assertEqual(parsed["entry"], "main.yl")
             self.assertEqual(parsed["yubalang"], "1.4")
+            self.assertEqual(parsed["features"], [])
+
+    def test_offline_verify_accepts_consistent_project(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_package(root, "sample", 'text output "ok"\n')
+            installed = run_cli("package", "install", cwd=root)
+            self.assertEqual(installed.returncode, 0, installed.stderr)
+            verified = run_cli("package", "verify", cwd=root)
+            self.assertEqual(verified.returncode, 0, verified.stderr)
+            self.assertIn("verified", verified.stdout)
+
+    def test_project_doc_generates_markdown_from_doc_comments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_package(
+                root,
+                "sample",
+                "### Greets a person.\n"
+                "### Parameters\n"
+                "### name: string - Name to greet.\n"
+                "func define greet name:string\n"
+                "    text output name\n"
+                "endfunc\n",
+            )
+            destination = root / "api.md"
+            result = run_cli(
+                "doc",
+                "--format",
+                "markdown",
+                "--output",
+                destination,
+                root,
+                cwd=directory,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            rendered = destination.read_text(encoding="utf-8")
+            self.assertIn("Greets a person.", rendered)
+            self.assertIn("greet", rendered)
 
     def test_project_run_uses_manifest_entry(self):
         with tempfile.TemporaryDirectory() as directory:
