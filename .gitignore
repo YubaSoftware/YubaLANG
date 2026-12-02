@@ -6,3 +6,4 @@ AGENTS.md
 /dist/
 /YubaLANG.spec
 .yuba/
+/.vscode
