@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import subprocess
 import sys
@@ -7,11 +9,13 @@ from pathlib import Path
 
 from lang.diagnostic_codes import (
     DIAGNOSTICS,
+    STATIC_CODES,
     code_for_runtime,
     explain_diagnostic,
     list_diagnostics,
 )
-from lang.lsp import analyze_document
+from lang.interpreter import execute_lines
+from lang.lsp import LanguageServer, analyze_document
 from lang.runtime import LanguageException
 from lang.typecheck import check_types, check_types_detailed
 
@@ -54,6 +58,7 @@ class DiagnosticCodeTests(unittest.TestCase):
         cases = [
             (ValueError("Variable 'missing' is not defined."), "undefined-variable"),
             (ValueError("Function 'missing' is not defined."), "undefined-function"),
+            (ValueError("Cannot convert 'count' to int: invalid value."), "conversion-error"),
             (ZeroDivisionError("Cannot divide by zero."), "division-by-zero"),
             (TypeError("Arithmetic requires numbers. Got 'x' instead."), "arithmetic-error"),
             (TypeError("Condition must evaluate to a boolean."), "condition-type"),
@@ -64,6 +69,96 @@ class DiagnosticCodeTests(unittest.TestCase):
         for error, expected in cases:
             with self.subTest(error=type(error).__name__, message=str(error)):
                 self.assertEqual(code_for_runtime(error), expected)
+
+    def test_unknown_enum_variant_pattern_uses_invalid_pattern_code(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), self.assertRaises(SystemExit):
+            execute_lines(
+                [
+                    "enum define Color red blue",
+                    "enum value Color.red color",
+                    "match color",
+                    "    case Color.missing",
+                    '        text output "unreachable"',
+                    "endmatch",
+                ],
+                source_name="invalid-pattern.yl",
+            )
+        self.assertIn("[invalid-pattern]", output.getvalue())
+
+    def test_all_static_diagnostic_codes_have_negative_regressions(self):
+        covered = set()
+        special_cases = {
+            "import-resolution",
+            "invalid-pattern",
+            "non-exhaustive-match",
+        }
+        for info in list_diagnostics():
+            if info.code not in STATIC_CODES or info.code in special_cases:
+                continue
+            diagnostics = analyze_document(
+                info.example,
+                strict=info.code == "invalid-annotation",
+            )
+            codes = {diagnostic["code"] for diagnostic in diagnostics}
+            with self.subTest(code=info.code):
+                self.assertIn(info.code, codes)
+            covered.add(info.code)
+
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory)
+            (project / "yuba.json").write_text(
+                json.dumps({
+                    "name": "diagnostic-conformance",
+                    "version": "0.1.0",
+                    "entry": "main.yl",
+                    "yubalang": "1.4",
+                    "dependencies": {},
+                }),
+                encoding="utf-8",
+            )
+            uri = (project / "main.yl").as_uri()
+            _, published = LanguageServer().handle({
+                "jsonrpc": "2.0",
+                "method": "textDocument/didOpen",
+                "params": {
+                    "textDocument": {
+                        "uri": uri,
+                        "text": "import missing_module\n",
+                    },
+                },
+            })
+        import_codes = {
+            diagnostic["code"]
+            for diagnostic in published[0]["params"]["diagnostics"]
+        }
+        self.assertIn("import-resolution", import_codes)
+        covered.add("import-resolution")
+
+        non_exhaustive = check_types_detailed([
+            "enum define Color red green blue",
+            "define var color: Color = selected",
+            "match color",
+            "    case Color.red",
+            '        text output "red"',
+            "    case Color.green",
+            '        text output "green"',
+            "endmatch",
+        ])
+        self.assertIn(
+            "non-exhaustive-match",
+            {diagnostic.code for diagnostic in non_exhaustive},
+        )
+        covered.add("non-exhaustive-match")
+
+        self.assertEqual(
+            code_for_runtime(
+                ValueError("Enum 'Color' has no variant named 'missing'.")
+            ),
+            "invalid-pattern",
+        )
+        covered.add("invalid-pattern")
+        self.assertEqual(covered, set(STATIC_CODES))
 
     def test_static_codes_are_registered(self):
         sources = [

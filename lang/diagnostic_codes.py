@@ -473,6 +473,7 @@ _FUNCTION_ARGUMENT = re.compile(
 _FUNCTION_RETURN = re.compile(
     r"^(?:Function '[^']+' did not return a value\.|A function return type)"
 )
+_CONVERSION = re.compile(r"^Cannot convert '[^']+' to ")
 _ASSIGNMENT = re.compile(
     r"^(?:Cannot assign a .* value to variable|"
     r"Mutation would violate collection type|"
@@ -507,6 +508,7 @@ _RECORD = re.compile(
 )
 _MATCH = re.compile(
     r"^(?:match is not exhaustive|Enum .* pattern|"
+    r"Enum '[^']+' has no variant named|"
     r"Case patterns|Invalid case pattern|A case pattern|"
     r"A match block|Missing endmatch)"
 )
@@ -566,6 +568,8 @@ def code_for_runtime(error: BaseException) -> str:
         return "function-return"
     if _CONSTANT.match(message):
         return "constant-reassignment"
+    if _CONVERSION.match(message):
+        return "conversion-error"
     if _ASSIGNMENT.match(message):
         return "assignment-type"
     if _CONDITION.match(message):

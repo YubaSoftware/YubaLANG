@@ -21,12 +21,14 @@ DOCUMENTED_EXAMPLES = (
     "error_handling.yl",
     "standard_library.yl",
     "standard_library_data.yl",
+    "extended_standard_library.yl",
     Path("modules") / "main.yl",
     Path("testing") / "smoke.yl",
     "generics.yl",
     "record_methods.yl",
     "generators.yl",
     "defer.yl",
+    "language_ergonomics.yl",
 )
 
 

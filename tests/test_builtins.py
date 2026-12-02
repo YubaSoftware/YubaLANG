@@ -658,6 +658,72 @@ class BuiltinCommandTests(unittest.TestCase):
         self.assertEqual(runtime.require_var("values")["value"], {1, 2, 3})
         self.assertEqual(runtime.require_var("data")["value"], b"hello")
 
+    def test_documented_utility_and_numeric_builtins(self) -> None:
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            runtime = self.run_program(
+                """
+                func define identity value
+                    return value
+                endfunc
+                define var present: bool = false
+                define var absent: bool = true
+                define var values: list = [false, true]
+                define var has_any: bool = false
+                define var object_id: int = 0
+                callable identity present
+                callable missing absent
+                any values has_any
+                id values object_id
+                arith hex 255
+                arith oct 64
+                vars
+                """
+            )
+
+        self.assertTrue(runtime.require_var("present")["value"])
+        self.assertFalse(runtime.require_var("absent")["value"])
+        self.assertTrue(runtime.require_var("has_any")["value"])
+        self.assertIsInstance(runtime.require_var("object_id")["value"], int)
+        self.assertIn("0xff", output.getvalue().splitlines())
+        self.assertIn("0o100", output.getvalue().splitlines())
+        self.assertIn("func identity", output.getvalue().splitlines())
+
+    def test_documented_arithmetic_operations(self) -> None:
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.run_program(
+                """
+                define var values: list = [1, 2, 3]
+                arith abs -5
+                arith round 2.5
+                arith sum values
+                arith bin 8
+                arith hex 255
+                arith oct 8
+                arith add 3 2
+                arith sub 3 2
+                arith mul 3 2
+                arith div 3 2
+                arith mod 7 3
+                arith pow 2 3
+                arith divmod 7 3
+                arith max values
+                arith min values
+                arith max 3 5
+                arith min 3 5
+                wait 0
+                """
+            )
+
+        self.assertEqual(
+            output.getvalue().splitlines(),
+            [
+                "5", "2", "6", "0b1000", "0xff", "0o10", "5", "1",
+                "6", "1.5", "1", "8", "[2, 1]", "3", "1", "5", "3",
+            ],
+        )
+
     def test_iteration_functions_and_empty_inputs(self) -> None:
         runtime = self.run_program(
             """

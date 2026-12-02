@@ -1,0 +1,76 @@
+import std.regex as regex
+import std.glob as glob
+import std.tempfile as tempfile
+import std.archive as archive
+import std.sqlite as sqlite
+import std.uuid as uuid
+import std.decimal as decimal
+import std.statistics as statistics
+import std.logging as logging
+import std.terminal as terminal
+import std.env as environment
+import std.io as streams
+import std.sys as system
+
+define var matches: list = []
+define var paths: list = ["notes.txt", "data.log", "readme.txt"]
+define var text_paths: list = []
+define var temporary: dict = {}
+define var temporary_path: string = ""
+define var writer: dict = {}
+define var archive_names: list = []
+define var archived_text: string = ""
+define var database: dict = {}
+define var rows: list = []
+define var parameters: list = ["YubaLANG"]
+define var identifier: string = ""
+define var total: string = ""
+define var median: float = 0.0
+define var values: list = [1, 2, 3, 4]
+define var styled: string = ""
+define var plain: string = ""
+define var configuration: dict = {}
+define var limits: dict = {}
+define var max_depth: int = 0
+define var path_exists: bool = false
+define var is_tty: bool = false
+
+func call regex.findall "\\d+" "item-7 and item-42" -> matches
+func call glob.filter paths "*.txt" -> text_paths
+func call tempfile.file suffix=".zip" text="temporary" -> temporary
+getattr temporary "path" temporary_path
+func call archive.create temporary_path overwrite=true -> writer
+func call archive.add_text writer "sample.txt" "complete"
+func call archive.close writer
+func call archive.list temporary_path -> archive_names
+func call archive.read_text temporary_path "sample.txt" -> archived_text
+
+func call sqlite.open ":memory:" -> database
+func call sqlite.execute database "CREATE TABLE labels (name TEXT)"
+func call sqlite.execute database "INSERT INTO labels VALUES (?)" parameters
+func call sqlite.query database "SELECT name FROM labels" -> rows
+func call sqlite.close database
+
+func call uuid.uuid5 "dns" "example.com" -> identifier
+func call decimal.add "1.1" "2.2" -> total
+func call statistics.percentile values 50 -> median
+func call terminal.style "YubaLANG" fg="green" bold=true -> styled
+func call terminal.strip_ansi styled -> plain
+func call logging.configure "error" "stderr" false -> configuration
+func call logging.info "suppressed by the configured level"
+func call system.limits -> limits
+getattr limits "max_call_depth" max_depth
+func call environment.has "PATH" -> path_exists
+func call streams.is_tty "stdout" -> is_tty
+
+text output matches
+text output text_paths
+text output archive_names
+text output archived_text
+text output rows
+text output identifier
+text output total
+text output median
+text output plain
+text output max_depth
+text output path_exists

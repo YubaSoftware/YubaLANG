@@ -46,10 +46,10 @@ generic client), then add these workspace settings:
 
 ```json
 {
-  "files.associations": { "*.yl": "yubalang" },
+  "files.associations": { "*.yl": "plaintext" },
   "glspc.server.command": "YubaLANG",
   "glspc.server.commandArguments": ["--lsp"],
-  "glspc.server.languageId": ["yubalang"],
+  "glspc.server.languageId": ["plaintext"],
   "glspc.trace.server": "messages"
 }
 ```
@@ -75,12 +75,14 @@ Client command and language association. The final manual release smoke result
 is recorded only after the diagnostic is observed in the editor; protocol tests
 alone do not count as that gate.
 
-The current Windows desktop attempt used VS Code with Generic LSP Client (v2)
-0.2.1. The fixture remained in Plain Text mode and no `type-mismatch`
-diagnostic appeared, so this is not a passing smoke test. The generic client
-requires an editor language mode that registers the configured `yubalang`
-language identifier; the client settings alone did not establish that mode in
-this environment.
+The manual Windows smoke test used VS Code with Generic LSP Client (v2) 0.2.1.
+The workspace maps `.yl` files to VS Code's built-in `plaintext` language ID
+and configures the client for that same ID, with `py -3 YubaLANG.py --lsp` as
+the server command. The Problems panel showed one `type-mismatch` on line 2,
+column 1 of the fixture. This verifies editor-to-server diagnostics; it does
+not provide YubaLANG syntax highlighting. A dedicated language-mode extension
+can be used later by changing both IDs to the language ID that extension
+registers.
 
 ## Supported features
 

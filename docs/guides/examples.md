@@ -16,12 +16,14 @@ paths in an example resolve from that directory.
 | [Error handling](../../examples/error_handling.yl) | `throw`, `catch`, and `finally`. |
 | [Standard library](../../examples/standard_library.yl) | Importing path, JSON, and math modules. |
 | [Standard-library data](../../examples/standard_library_data.yl) | CSV, URL, and SHA-256 utilities. |
+| [Extended standard library](../../examples/extended_standard_library.yl) | Regex, globbing, temporary files, archives, SQLite, UUIDs, decimal arithmetic, statistics, logging, terminal styling, environment access, streams, and runtime limits. See the [standard-library reference](../features/standard-library.md). |
 | [Modules](../../examples/modules/main.yl) | Importing and calling a namespaced local module. |
 | [Testing](../../examples/testing/smoke.yl) | A minimal output fixture for `YubaLANG test`. |
 | [Generics](../../examples/generics.yl) | Generic functions and generic records. |
 | [Record methods](../../examples/record_methods.yl) | A record constructor and instance method. |
 | [Generators](../../examples/generators.yl) | Yielding values for collection iteration. |
 | [Deferred cleanup](../../examples/defer.yl) | LIFO cleanup with `defer` blocks. |
+| [Language ergonomics](../../examples/language_ergonomics.yl) | Type aliases, enums and matching, defaulted records, constants, collection loops, destructuring, lambdas, optional chaining, null-coalescing, and unpacking. |
 | [C ABI](../../examples/ffi_add.yl) | Calling a native C function. See the [C ABI guide](../features/c-abi.md) to build the library for your platform. |
 
 Run the testing example with `YubaLANG test examples/testing`. The

@@ -1,0 +1,28 @@
+type define Label = string
+enum define Result ok(value: int) error(message: string)
+record define User name:Label age:int=0
+record create User ada name="Ada" age=37
+
+define const offset: int = 1
+define var values: list[int] = [1, 2, 3]
+define var total: int = 0
+loop for value in values
+    set total += value
+endloop
+
+define var (score, label): tuple[int, string] = (total, "points")
+define var increment: (int) -> int = lambda value: value + offset
+text output increment(score)
+text output ada.name.upper()
+
+define var message: string | none = none
+text output message?.upper() ?: "n/a"
+text output [0, *values]
+
+enum create Result.ok success score
+match success
+    case Result.ok(value)
+        text output f"ok {value} {label}"
+    case Result.error(problem)
+        text output problem
+endmatch

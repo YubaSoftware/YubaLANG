@@ -1,6 +1,6 @@
 {
   "files.associations": {
-    "*.yl": "yubalang"
+    "*.yl": "plaintext"
   },
   "glspc.server.command": "py",
   "glspc.server.commandArguments": [
@@ -9,7 +9,7 @@
     "--lsp"
   ],
   "glspc.server.languageId": [
-    "yubalang"
+    "plaintext"
   ],
   "glspc.trace.server": "messages"
 }

@@ -586,7 +586,7 @@ Generators collect yielded values when called and can be iterated with
 `loop for`; they are not lazy. `defer` blocks run in reverse registration order
 when their enclosing function or file finishes. Runnable samples are in the
 [generator](../examples/generators.yl) and [defer](../examples/defer.yl)
-examples.
+examples, with the combined [language ergonomics example](../examples/language_ergonomics.yl).
 
 ## Errors, assertions, and cleanup
 
@@ -727,7 +727,9 @@ files; `std.sqlite` provides parameter binding and transactions; `std.uuid` and
 `std.statistics` summarizes numeric data; `std.logging`, `std.terminal`,
 `std.env`, and `std.io` cover diagnostics, ANSI styling, environment access, and
 standard streams. `std.sys` reports and updates runtime limits. Resource-backed
-handles use the same deterministic cleanup protocol as files.
+handles use the same deterministic cleanup protocol as files. The
+[extended standard-library example](../examples/extended_standard_library.yl)
+exercises representative APIs from these modules.
 
 ## Developer tools
 
