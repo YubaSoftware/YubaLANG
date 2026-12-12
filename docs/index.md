@@ -46,6 +46,9 @@ master reference remain at the top level.
   supported LSP features.
 - [Installation and releases](setup/install.md): platform targets and install/update
   instructions.
+- [Building custom binaries](setup/building-custom-binaries.md): native
+  PyInstaller builds for platforms and architectures outside the official
+  release matrix.
 - [Runtime performance](tools/performance.md): benchmarks and measurement details.
 
 ## Interoperability and version history

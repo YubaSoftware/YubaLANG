@@ -22,6 +22,7 @@ Start with the [documentation guide](docs/index.md) to choose a path.
 - [Language server and editor setup](docs/tools/language-server.md)
 - [Diagnostics, codes, and check modes](docs/features/diagnostics.md)
 - [Installation](docs/setup/install.md)
+- [Building custom platform binaries](docs/setup/building-custom-binaries.md)
 
 ### Interoperability and release history
 
