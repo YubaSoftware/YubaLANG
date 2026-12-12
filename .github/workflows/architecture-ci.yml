@@ -1,0 +1,131 @@
+name: Architecture CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tier-one-and-two:
+    name: ${{ matrix.architecture }} (${{ matrix.tier }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: armv7l
+            tier: tier-1
+            platform: linux/arm/v7
+            image: python:3.12-slim
+            build: true
+          - architecture: armv6l
+            tier: tier-1
+            platform: linux/arm/v6
+            image: python:3.12-slim
+            build: true
+          - architecture: riscv64
+            tier: tier-1
+            platform: linux/riscv64
+            image: python:3.12-slim
+            build: true
+          - architecture: ppc64le
+            tier: tier-1
+            platform: linux/ppc64le
+            image: python:3.12-slim
+            build: true
+          - architecture: s390x
+            tier: tier-1
+            platform: linux/s390x
+            image: python:3.12-slim
+            build: true
+          - architecture: loongarch64
+            tier: tier-2
+            platform: linux/loong64
+            image: python:3.12-slim
+            build: true
+          - architecture: i686
+            tier: tier-2
+            platform: linux/386
+            image: i386/python:3.12-slim
+            build: true
+          - architecture: riscv32
+            tier: tier-2
+            platform: linux/riscv32
+            image: python:3.12-slim
+            build: false
+          - architecture: ppc64
+            tier: tier-2
+            platform: linux/ppc64
+            image: python:3.12-slim
+            build: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up emulated architecture support
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: all
+
+      - name: Run tests and optional standalone build
+        continue-on-error: ${{ matrix.architecture == 'riscv32' }}
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
+          CONTAINER_PLATFORM: ${{ matrix.platform }}
+          CONTAINER_IMAGE: ${{ matrix.image }}
+          BUILD_BINARY: ${{ matrix.build }}
+          PYTHONHASHSEED: "0"
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ "$BUILD_BINARY" == "false" ]]; then
+            echo "Source test coverage is enabled for $ARCHITECTURE."
+            echo "Standalone PyInstaller builds are blocked until an executable Python 3.12 toolchain exists for riscv32."
+          fi
+
+          docker run --rm \
+            --platform "$CONTAINER_PLATFORM" \
+            -e PYTHONHASHSEED \
+            -e ARCHITECTURE \
+            -e BUILD_BINARY \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -w /workspace \
+            "$CONTAINER_IMAGE" \
+            sh -eu -c '
+              uname -m
+              python --version
+              python -m unittest discover -s tests
+              python YubaLANG.py fmt --check examples tests/cases
+
+              if [ "$BUILD_BINARY" = "true" ]; then
+                apt-get update
+                apt-get install -y --no-install-recommends build-essential git
+                python -m pip install --upgrade pip
+                python -m pip install PyInstaller==6.16.0
+                python -m PyInstaller --noconfirm --clean --onefile --name YubaLANG YubaLANG.py
+                test "$(uname -m)" != ""
+                ./dist/YubaLANG test tests/cases
+                ./dist/YubaLANG fmt --check examples
+                python tools/smoke_release.py dist/YubaLANG
+                python tools/smoke_lsp.py dist/YubaLANG
+                mkdir -p release
+                SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+                python tools/package_release.py \
+                  --binary dist/YubaLANG \
+                  --output "release/YubaLANG-linux-${ARCHITECTURE}.tar.gz" \
+                  --format tar.gz \
+                  --source-date-epoch "$SOURCE_DATE_EPOCH"
+              fi
+            '
+
+      - name: Upload architecture build
+        if: matrix.build == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: architecture-linux-${{ matrix.architecture }}
+          path: release/YubaLANG-linux-${{ matrix.architecture }}.tar.gz
+          if-no-files-found: error
+          retention-days: 7

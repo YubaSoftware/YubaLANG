@@ -28,7 +28,12 @@ binary as an official YubaLANG release.
 
 The CI workflow runs the test suite on Windows, Linux, and macOS with Python
 3.10 through 3.14, and runs an Ubuntu standalone-package smoke test with Python
-3.12. These tests do not add architecture or OS support to the release matrix.
+3.12. A separate emulation workflow runs source tests and standalone builds
+inside Linux containers for the Tier 1 and Tier 2 architecture targets listed
+below. Successful container builds are compatibility evidence only; they do not
+publish official release assets or add architectures to the release matrix.
+Release assets are added only after a native target runner or VM and its binary
+architecture have been verified.
 
 ## Prerequisites
 
@@ -129,9 +134,16 @@ architecture; verify it explicitly.
 |---|---|---|---|
 | 64-bit x86 | `x86_64`, `AMD64` | Windows, Linux, macOS Intel | Native CPython/PyInstaller build |
 | 64-bit ARM | `arm64`, `aarch64` | macOS Apple Silicon | Windows ARM64 and Linux ARM64 require native ARM hardware or a native ARM VM and are not currently official |
-| 32-bit ARMv7 | `armv7l`, `ARM`, `armhf` | None | No repository build/test exists; a build would require native 32-bit ARM Linux and compatible CPython/PyInstaller versions |
-| 32-bit x86 | `x86`, `i686`, `i386` | None | Not part of the current test matrix or release workflow |
-| RISC-V and others | varies | None | No claim of support; native toolchain and CPython/PyInstaller support must be proven separately |
+| 32-bit ARMv7 | `armv7l`, `ARM`, `armhf` | None | Tier 1 emulated Linux CI target; build support requires successful native CPython/PyInstaller execution |
+| 32-bit ARMv6 | `armv6l`, `armhf` | None | Tier 1 emulated Linux CI target; build support requires successful native CPython/PyInstaller execution |
+| 32-bit x86 | `x86`, `i686`, `i386` | None | Tier 2 emulated Linux CI target |
+| RISC-V 64-bit | `riscv64` | None | Tier 1 emulated Linux CI target |
+| RISC-V 32-bit | `riscv32` | None | Tier 2 source-test target; standalone builds remain blocked until a supported CPython/PyInstaller toolchain exists |
+| PowerPC 64-bit little-endian | `ppc64le` | None | Tier 1 emulated Linux CI target |
+| PowerPC 64-bit | `ppc64` | None | Tier 2 emulated Linux CI target |
+| IBM Z | `s390x` | None | Tier 1 emulated Linux CI target |
+| LoongArch 64-bit | `loongarch64` | None | Tier 2 emulated Linux CI target |
+| MIPS and experimental architectures | varies | None | Not included in Tier 1 or Tier 2 CI; support requires separate toolchain validation |
 
 Architecture names from operating systems and CPUs are not always identical.
 For example, Windows calls the 64-bit x86 architecture `AMD64`, Linux calls

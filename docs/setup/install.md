@@ -86,6 +86,12 @@ checks globally.
 
 ## Build pipeline
 
+Tier 1 and Tier 2 Linux CPU targets (`armv7l`, `armv6l`, `riscv64`,
+`ppc64le`, `s390x`, `loongarch64`, `i686`, `riscv32`, and `ppc64`) are covered
+by emulated architecture CI. This validates source tests and, where a supported
+CPython/PyInstaller toolchain exists, standalone executables. It does not publish
+official release archives for those targets.
+
 Push a version tag such as `v1.4.0` to build and publish the four platform
 archives. The release workflow selects Python 3.12 and pins the PyInstaller
 build dependencies, fixes the source timestamp and Python hash seed, verifies

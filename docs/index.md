@@ -48,7 +48,7 @@ master reference remain at the top level.
   instructions.
 - [Building custom binaries](setup/building-custom-binaries.md): native
   PyInstaller builds for platforms and architectures outside the official
-  release matrix.
+  release matrix, including Tier 1 and Tier 2 emulated architecture CI.
 - [Runtime performance](tools/performance.md): benchmarks and measurement details.
 
 ## Interoperability and version history
