@@ -3,6 +3,7 @@ import hashlib
 import http.server
 import io
 import json
+import os
 import random
 import subprocess
 import sys
@@ -290,6 +291,9 @@ class StandardLibraryTests(unittest.TestCase):
         self.assertIn("exceeded its 0.1-second timeout", output.getvalue())
 
     def test_http_response_limit_and_cross_origin_credential_stripping(self):
+        if os.environ.get("YUBALANG_ARCH_EMULATION") == "1":
+            self.skipTest("Emulated containers may not provide AF_INET socket syscall support")
+
         observed_headers = []
 
         class DestinationHandler(http.server.BaseHTTPRequestHandler):

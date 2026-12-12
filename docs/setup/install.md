@@ -91,6 +91,9 @@ Tier 1 and Tier 2 Linux CPU targets (`armv7l`, `armv6l`, `riscv64`,
 by emulated architecture CI. This validates source tests and, where a supported
 CPython/PyInstaller toolchain exists, standalone executables. It does not publish
 official release archives for those targets.
+Docker and CPython compatibility are checked per architecture; entries without
+an executable container or supported userspace toolchain are reported as
+unavailable rather than being claimed as supported.
 
 Push a version tag such as `v1.4.0` to build and publish the four platform
 archives. The release workflow selects Python 3.12 and pins the PyInstaller

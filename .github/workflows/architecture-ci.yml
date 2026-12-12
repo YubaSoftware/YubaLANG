@@ -21,46 +21,55 @@ jobs:
             platform: linux/arm/v7
             image: python:3.12-slim
             build: true
+            available: true
           - architecture: armv6l
             tier: tier-1
             platform: linux/arm/v6
             image: python:3.12-slim
-            build: true
+            build: false
+            available: false
           - architecture: riscv64
             tier: tier-1
             platform: linux/riscv64
             image: python:3.12-slim
             build: true
+            available: true
           - architecture: ppc64le
             tier: tier-1
             platform: linux/ppc64le
             image: python:3.12-slim
             build: true
+            available: true
           - architecture: s390x
             tier: tier-1
             platform: linux/s390x
             image: python:3.12-slim
             build: true
+            available: true
           - architecture: loongarch64
             tier: tier-2
             platform: linux/loong64
             image: python:3.12-slim
-            build: true
+            build: false
+            available: false
           - architecture: i686
             tier: tier-2
             platform: linux/386
-            image: i386/python:3.12-slim
+            image: i386/debian:trixie-slim
             build: true
+            available: true
           - architecture: riscv32
             tier: tier-2
             platform: linux/riscv32
             image: python:3.12-slim
             build: false
+            available: false
           - architecture: ppc64
             tier: tier-2
             platform: linux/ppc64
             image: python:3.12-slim
-            build: true
+            build: false
+            available: false
     steps:
       - uses: actions/checkout@v4
 
@@ -69,8 +78,13 @@ jobs:
         with:
           platforms: all
 
+      - name: Report unavailable architecture toolchain
+        if: matrix.available == false
+        run: |
+          echo "::notice title=${{ matrix.architecture }} unavailable::No compatible CPython/Docker image is available for this architecture, so this matrix entry cannot execute source tests or builds."
+
       - name: Run tests and optional standalone build
-        continue-on-error: ${{ matrix.architecture == 'riscv32' }}
+        if: matrix.available == true
         env:
           ARCHITECTURE: ${{ matrix.architecture }}
           CONTAINER_PLATFORM: ${{ matrix.platform }}
@@ -96,15 +110,34 @@ jobs:
             "$CONTAINER_IMAGE" \
             sh -eu -c '
               uname -m
+              if [ "$(uname -m)" = "x86_64" ] && [ "$ARCHITECTURE" = "i686" ]; then
+                echo "The i686 container did not run a 32-bit userspace." >&2
+                exit 1
+              fi
+              if [ "$ARCHITECTURE" = "i686" ]; then
+                apt-get update
+                apt-get install -y --no-install-recommends \
+                  ca-certificates python3 python3-pip python-is-python3
+              fi
               python --version
+              git config --global --add safe.directory /workspace
+              if [ "$ARCHITECTURE" = "i686" ]; then
+                export YUBALANG_ARCH_EMULATION=1
+              fi
               python -m unittest discover -s tests
               python YubaLANG.py fmt --check examples tests/cases
 
               if [ "$BUILD_BINARY" = "true" ]; then
                 apt-get update
-                apt-get install -y --no-install-recommends build-essential git
+                apt-get install -y --no-install-recommends \
+                  build-essential ca-certificates git zlib1g-dev
                 python -m pip install --upgrade pip
-                python -m pip install PyInstaller==6.16.0
+                python -m pip install \
+                  PyInstaller==6.16.0 \
+                  pyinstaller-hooks-contrib==2025.9 \
+                  altgraph==0.17.4 \
+                  packaging==25.0 \
+                  setuptools==80.9.0
                 python -m PyInstaller --noconfirm --clean --onefile --name YubaLANG YubaLANG.py
                 test "$(uname -m)" != ""
                 ./dist/YubaLANG test tests/cases
@@ -122,7 +155,7 @@ jobs:
             '
 
       - name: Upload architecture build
-        if: matrix.build == true
+        if: matrix.available == true && matrix.build == true
         uses: actions/upload-artifact@v4
         with:
           name: architecture-linux-${{ matrix.architecture }}
