@@ -2,11 +2,12 @@
 
 Use this page to find a guide by task. The [master reference](master-reference.md)
 is the consolidated reference for the current language, runtime, and tools.
-The [1.4 language reference](1.4-docs.md) describes the versioned language
+The [1.4 language reference](1.4-docs.md) describes the shipped 1.4 language
 specification; consult the [1.3 to 1.4 migration notes](releases/1.4-migration.md)
-when updating code from 1.3. YubaLANG 1.4 is complete; the reference documents
-the shipped behavior, and future work is tracked in the
-[1.5 roadmap](roadmap/1.5.md).
+when updating code from 1.3. YubaLANG 1.4 is complete. The active 1.5 checklist
+is [todo.md](../todo.md), the 1.5 narrative plan is the
+[1.5 roadmap](roadmap/1.5.md), and the following releases are in the
+[1.6+ roadmap](roadmap/1.6.md).
 
 Supporting documents are grouped into `guides/`, `features/`, `projects/`,
 `tools/`, `setup/`, and `releases/`. The versioned language reference and
@@ -63,11 +64,16 @@ master reference remain at the top level.
 
 - [YubaLANG 1.4 roadmap](roadmap/1.4.md): delivered language ergonomics,
   diagnostics, standard-library, and tooling work. The completed checklist is
-  [todo.md](../todo.md).
-- [YubaLANG 1.5 roadmap](roadmap/1.5.md): planned interpreter speed, bytecode
-  execution, async concurrency, and FFI v2.
+  archived in [1.4-checklist.md](roadmap/1.4-checklist.md).
+- [YubaLANG 1.5 checklist](../todo.md): the canonical planned work for
+  interpreter speed, bytecode execution, async concurrency, and FFI v2.
+- [YubaLANG 1.5 roadmap](roadmap/1.5.md): sequencing, targets, dependencies, and
+  release gates for the 1.5 checklist.
+- [YubaLANG 1.6+ roadmap](roadmap/1.6.md): application build/bundle,
+  distribution, tooling maturity, and the directional 1.7 and 2.0 horizons.
 - [YubaLANG feature backlog](roadmap/features.md): long-term language,
-  runtime, tooling, and ecosystem candidates.
+  runtime, tooling, and ecosystem candidates that are not committed to a
+  release.
 
 Standalone release executables are available for Windows x64, Linux x64,
 macOS Intel, and macOS Apple Silicon, and bundle Python. Running from source

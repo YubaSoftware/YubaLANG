@@ -1,234 +1,312 @@
-# YubaLANG 1.4 roadmap
+# YubaLANG 1.5 checklist
 
-Status: **complete.** This checklist is the canonical record of YubaLANG 1.4
-work. Checked items are delivered and validated; unchecked items are explicitly
-deferred beyond 1.4. Keep YubaLANG runtime responsibilities separate from YubaPKG
-package resolution and installation.
+Status: **planned.** This checklist is the canonical record of YubaLANG 1.5
+work. Checked items are delivered and validated; unchecked items are planned or
+explicitly deferred. Keep YubaLANG runtime responsibilities separate from
+YubaPKG package resolution and installation.
 
-The narrative roadmap, sequencing, and exit criteria are in
-[docs/roadmap/1.4.md](docs/roadmap/1.4.md). Final release details are in the
-[1.4 release notes](docs/releases/1.4-release-notes.md); long-term candidates
-outside 1.4 and 1.5 are in the [feature backlog](docs/roadmap/features.md).
+The narrative roadmap, sequencing, targets, and exit criteria are in
+[docs/roadmap/1.5.md](docs/roadmap/1.5.md). The completed 1.4 checklist is
+archived in [docs/roadmap/1.4-checklist.md](docs/roadmap/1.4-checklist.md), and
+work beyond 1.5 is in the [1.6+ roadmap](docs/roadmap/1.6.md) and the
+[feature backlog](docs/roadmap/features.md).
 
-## Delivered so far
+## Starting baseline
 
-- [x] Expression function calls: simple and qualified names, positional and named
-  arguments, nested calls, with receiver/index and unpacking limits documented.
-- [x] Record field defaults and named construction, including per-construction
-  defaults and construction diagnostics.
-- [x] Forward record field types, resolved against records declared later in the
-  same source file.
-- [x] Static analysis for forward records, record construction, union values,
-  optional conditions, expression-call results, and multi-token annotations.
-- [x] Deterministic resource protocol with reverse-order cleanup, every-resource
-  attempts, first-error reporting, and automatic file tracking.
-- [x] Interactive `YubaLANG debug` frontend with breakpoints, stepping, stack,
-  variables, source listing, and quit.
-- [x] Opt-in `YubaLANG test --coverage` with a side channel and additive JSON.
-- [x] Cached LSP workspace index with safe top-level references and rename.
-- [x] Editor setup documentation and automated LSP protocol/index tests.
-- [x] Manifest compatibility for runtime 1.2, 1.3, and 1.4; new projects target
-  1.4; compatibility matrix and package tests updated.
-- [x] Initial versioned reference, master reference, migration notes, release
-  notes, installation guide, and tool guides updated for delivered work.
-- [x] Milestone 1 language ergonomics: expression access, indexing, slicing, and
-  methods; `loop for` iteration and destructuring; enums, `match`/`case`, type
-  aliases, lambdas, `define const`, immutable record fields, compound
-  assignment, optional chaining, null-coalescing, and `*`/`**` unpacking.
-  Generics, record methods and constructors, eager generators, and scoped
-  `defer` are also implemented.
+The 1.5 plan starts from the completed 1.4 release. These inherited capabilities
+are prerequisites for the release and must stay covered by tests:
 
-## Milestone 1 - Language ergonomics
+- [x] 1.4 language, tooling, standard-library, conformance, and documentation
+  suites pass on Windows, Linux, and macOS across supported Python versions.
+- [x] A benchmark harness measures startup, function calls, arithmetic,
+  collections, and runnable examples, with CI regression thresholds.
+- [x] The 1.4 versioned language reference, master reference, migration guide,
+  release notes, compatibility matrix, and feature backlog are published.
+- [x] The interpreter is the reference implementation, and 1.4 programs must keep
+  their behavior unless a documented migration says otherwise.
 
-- [x] Support attribute access, index access, and method calls in expressions,
-  including chained receivers, with source-located diagnostics for unsupported
-  receivers.
-- [x] Add `loop for <name> in <iterable>` iteration, including tuple
-  destructuring and `break`/`continue` behavior, and keep the count and `while`
-  forms unchanged.
-- [x] Add destructuring declarations and assignments for tuples and lists,
-  including mismatched-arity and type diagnostics.
-- [x] Add `match`/`case` with literal, tuple, type, and enum patterns plus an
-  optional `else`, and diagnose non-exhaustive matches over enums and unions.
-- [x] Add enums and sum types with payload variants, construction, equality,
-  display, and runtime type checks.
-- [x] Add type aliases usable in annotations, records, and function signatures.
-  Generic parameters and generic aliases remain unsupported in 1.4.
-- [x] Add user-defined generic functions and records with explicit type
-  parameters and inference at call sites. The implemented variance is invariant.
-- [x] Add lambdas/anonymous functions usable as `map`/`filter`/`sorted`
-  callbacks and as values of function types.
-- [x] Add `define const` and immutable record fields, with reassignment
-  diagnostics in both the checker and the runtime.
-- [x] Add compound assignment operators (`set x += y` and the other arithmetic
-  and bitwise forms) with the same type rules as `set`.
-- [x] Add optional chaining and null-coalescing (`?.`, `?:`) with option-type
-  narrowing.
-- [x] Add argument and literal unpacking (`*`/`**`) to expression calls and
-  collection literals.
-- [x] Implement record methods and code-running constructors with `self`
-  receiver semantics, mutation, visibility, and source-located runtime checks.
-- [x] Add generators/`yield` and integrate yielded values with iteration and
-  resource cleanup.
-- [x] Add a language-level scoped `defer` form that reverses cleanup actions
-  and works alongside tracked resource cleanup.
+## Milestone 0 - Baseline and gates
 
-## Milestone 2 - Types and diagnostics
+Before implementation, capture a reproducible 1.4 baseline and turn it into CI
+gates.
 
-- [x] Narrow optionals and unions in `if`, `elseif`, and early-return branches
-  so checked code does not require repeated conversions. `match` narrowing
-  waits for the milestone 1 `match`/`case` syntax.
-- [x] Infer comprehension filters, collection/index/`getattr` results, and
-  simple alias chains in static analysis. Pattern, lambda, and method
-  inference wait for the milestone 1 pattern, lambda, and method syntax.
-- [x] Assign stable diagnostic codes and severities to every checker, parser,
-  and runtime diagnostic.
-- [x] Add `--strict` and `--deny-warnings` modes that keep default execution
-  behavior unchanged.
-- [x] Add `YubaLANG check --json` with stable fields for editors and CI.
-- [x] Add `YubaLANG explain <code>` with a short explanation and example.
-- [x] Audit high-value static-inference gaps and document the remaining dynamic
-  cases; close the gaps that have crisp rules.
-- [x] Add negative fixtures for every new diagnostic, including invalid
-  annotation, arity, and narrowing cases. Exhaustiveness fixtures wait for
-  `match`/enum syntax.
+- [ ] Extend `tools/benchmark.py` to report startup, parse/check time, function
+  calls, loops, arithmetic, collection construction, collection iteration,
+  record field access and method calls, string building, and module loading
+  separately.
+- [ ] Add a representative multi-file project workload, including imports,
+  manifest loading, and package initialization.
+- [ ] Add deterministic HTTP, process, and file I/O workloads that do not depend
+  on external network services.
+- [ ] Record peak traced memory and allocation counts for every gated workload.
+- [ ] Add a stable, versioned JSON shape and a comparison mode that reports
+  deltas against a recorded baseline.
+- [ ] Publish the 1.4 baseline in [docs/tools/performance.md](docs/tools/performance.md)
+  with the exact machine, OS, Python build, warm-up rules, sample size, and
+  command used.
+- [ ] Record the baseline as a machine-readable artifact consumed by 1.5
+  comparisons and 1.6 release gates.
+- [ ] Add CI thresholds with documented headroom, keeping informational results
+  separate from gating failures.
+- [ ] Document how to reproduce and compare results on Windows, Linux, and macOS.
 
-## Milestone 3 - Runtime and standard library
+**Exit criteria**
 
-- [x] Add `std.regex` with compiled patterns, matching, replacement, and
-  documented backtracking limits.
-- [x] Add `std.glob` and path-expansion helpers built on `std.fs`.
-- [x] Add `std.tempfile` with deterministic cleanup through the resource
-  protocol.
-- [x] Add `std.archive` for zip read/write with path-traversal protection.
-- [x] Add `std.sqlite` with parameter binding, transactions, and resource
-  cleanup.
-- [x] Add `std.uuid`, `std.decimal`, `std.statistics`, `std.logging`,
-  `std.terminal`, and `std.env` (environment variables, arguments, and
-  working directory) modules.
-- [x] Extend file I/O with `seek`, `tell`, `readline`, line iteration, buffered
-  reads/writes, binary standard streams, and atomic file replacement.
-- [x] Add typed error values: catch by error kind, expose stack traces as data,
-  and support error causes without exposing Python tracebacks.
-- [x] Make recursion depth, collection size, HTTP bounds, and process limits
-  configurable, with documented defaults.
-- [x] Extend the resource protocol to iterators and native handles, and document
-  double-close and failure behavior.
-- [x] Document ordering and hashing guarantees for dictionaries, sets, and
-  iteration so programs can rely on deterministic behavior.
+- The benchmark harness runs on every supported platform.
+- Results are comparable across runs and stable enough for CI.
+- Every later milestone reports against the recorded baseline.
+- Targets that cannot be met without a semantic compromise are renegotiated with
+  data before release, not silently dropped.
 
-## Milestone 4 - Documentation and developer experience
+## Milestone 1 - Interpreter speed
 
-### Documentation
+Optimize the existing tree-walking interpreter and front end. This milestone
+lands before bytecode work and remains the reference path afterward.
 
-- [x] Add `###` doc comments with parameter, return, and error sections, and
-  surface them in hover.
-- [x] Add `YubaLANG doc` generating Markdown and HTML API documentation for a
-  file, directory, or project.
-- [x] Add a diagnostic reference page and a syntax/built-in cheat sheet.
-- [x] Keep the versioned reference, master reference, migration notes, release
-  notes, installation guide, and examples current as each item lands.
+- [ ] Cache tokenized and normalized expression trees with source locations;
+  invalidate safely when source changes.
+- [ ] Replace linear command-dispatch chains with table or dictionary dispatch
+  and remove repeated prefix comparisons.
+- [ ] Reduce per-call allocations for frames, argument dictionaries, scope
+  objects, and temporary tuples.
+- [ ] Intern names and precompute local slots where possible while preserving
+  closures, dynamic globals, and module scope behavior.
+- [ ] Add fast paths for common typed cases in assignment, comparison,
+  arithmetic, and collection mutation, keeping the general path authoritative.
+- [ ] Reduce import and module-loading overhead, including repeated manifest and
+  lockfile reads.
+- [ ] Defer optional tool imports and other work needed only by the REPL, LSP,
+  debugger, or test runner to improve startup.
+- [ ] Profile standard-library wrappers and remove avoidable conversions and
+  copies.
+- [ ] Add semantic-equivalence and diagnostic-location regression tests for every
+  optimization.
+- [ ] Publish an interpreter-speed report against the baseline and record any
+  renegotiated targets.
+- [ ] Write a short profiling guide that explains how to find the next
+  bottleneck without requiring Python expertise.
 
-### REPL and formatter
+**Exit criteria**
 
-- [x] Add REPL history, completion, `:type`, `:doc`, and `:load`/`:save`.
-- [x] Add a formatter configuration file for indentation, line width, and
-  comment handling.
-- [x] Format doc comments and define stable comment-attachment rules.
-- [x] Add formatter idempotence and fuzz tests over the example catalog.
+- Provisional speed targets are met or explicitly renegotiated with data.
+- No behavioral change appears in the full suite, conformance suite, examples,
+  or documented error locations and call frames.
+- The interpreter remains a complete, supported reference implementation.
 
-### Language server
+## Milestone 2 - Bytecode and caching
 
-- [x] Add `textDocument/formatting` and `textDocument/rangeFormatting`.
-- [x] Add semantic tokens, folding ranges, document highlights, and inlay hints.
-- [x] Add call hierarchy and completion snippets.
-- [x] Add doc-comment hover and signature-help documentation.
-- [x] Add code actions and refactors: add import, extract variable/function, and
-  implement record.
-- [x] Add multi-root workspace support and workspace-wide record-field rename.
+Add an execution path that is faster than the optimized interpreter on real
+workloads, and keep the interpreter available as the reference implementation.
 
-### Debugger
+- [ ] Specify the instruction format, opcode set, source-map schema, bytecode
+  version, and compatibility rules.
+- [ ] Lower the validated command and expression tree to bytecode without
+  reimplementing parsing or static analysis.
+- [ ] Implement straight-line commands, arithmetic, collection indexing, and
+  control flow in the VM.
+- [ ] Implement functions, closures, records, methods, and constructors in the
+  VM with interpreter-equivalent scoping and mutation rules.
+- [ ] Implement exceptions, resources, generators, and cleanup order in the VM.
+- [ ] Keep runtime checks authoritative: the VM must produce the same
+  diagnostics, severities, and cleanup behavior as the interpreter.
+- [ ] Define cache artifacts: bytecode version, source hash, runtime version,
+  invalidation rules, atomic writes, and safe fallback.
+- [ ] Ignore corrupt, stale, or mismatched caches safely without changing program
+  behavior.
+- [ ] Measure compile time against execution time so short scripts do not
+  regress from compilation overhead.
+- [ ] Add a user-facing engine switch, such as `--engine=auto|interpreter|bytecode`,
+  while the VM is experimental.
+- [ ] Make bytecode the default only after it wins on the recorded release gates
+  and keeps a documented interpreter fallback.
+- [ ] Add differential tests that run the full suite, conformance corpus, and
+  examples through both engines and compare output, diagnostics, and cleanup.
+- [ ] Document the bytecode cache distribution and trust model, including why
+  cached artifacts are not a package installation mechanism.
 
-- [x] Add conditional breakpoints and watch expressions.
-- [x] Add expression evaluation in a stopped frame.
-- [x] Add exception breakpoints and a machine-readable event stream.
-- [x] Allow the debugger to attach to test runs and the REPL.
+**Exit criteria**
 
-### Test runner
+- The VM matches interpreter output on the full suite and conformance corpus.
+- The VM is faster than the optimized interpreter on tracked workloads and not
+  slower on startup-sensitive scripts.
+- Corrupt, stale, or mismatched caches are ignored safely.
+- A documented switch returns to the interpreter for debugging.
+- The interpreter path remains supported and tested.
 
-- [x] Add an in-language `test`/`expect` block format alongside output-based
-  tests.
-- [x] Add name filtering, `--jobs` parallel runs, and per-test timeouts.
-- [x] Add setup/teardown hooks scoped to a file and to a directory.
-- [x] Add JUnit XML and TAP output.
-- [x] Add `--min-coverage` thresholds and branch coverage, keeping the default
-  report shape unchanged.
+## Milestone 3 - Profiling and observability
 
-### Command line
+- [ ] Add `YubaLANG profile <file.yl>` with per-command and per-function timing.
+- [ ] Add allocation and collection-size summaries.
+- [ ] Add optional tracing for calls, imports, resource cleanup, and task
+  scheduling.
+- [ ] Support `--json` and `--output PATH` profiling reports so output never
+  mixes with normal program stdout.
+- [ ] Keep profiling overhead absent or negligible when profiling is disabled.
+- [ ] Add tests that verify report shape, stdout isolation, and disabled-path
+  overhead.
+- [ ] Publish worked examples for finding and fixing a slow program.
+- [ ] Explain how to interpret the report in the master reference and the
+  performance guide.
 
-- [x] Add `YubaLANG init [directory]` for a minimal runnable project.
-- [x] Add `YubaLANG version --json`.
-- [x] Add `--color`/`NO_COLOR` handling for diagnostics and reports.
+**Exit criteria**
 
-## Milestone 5 - Projects and distribution
+- Profiling adds no overhead when disabled.
+- Reports identify the hottest command and function without requiring Python
+  knowledge.
+- Documentation explains how to interpret the report and reproduce a profile.
 
-- [x] Record a manifest `features` list so projects can declare required
-  capabilities.
-- [x] Validate `yubalang` version ranges such as `>=1.4 <2.0` and report clear
-  incompatibility errors.
-- [x] Add offline `YubaLANG package verify` for lockfile and artifact hashes.
-- [x] Generate project API documentation from doc comments.
-- [x] Update the YubaLANG/YubaPKG compatibility matrix and package tests for the
-  1.4 manifest changes.
-- [x] Coordinate any lockfile format change with YubaPKG before implementation;
-  no format change was needed for 1.4.
+## Milestone 4 - Concurrency and asynchronous I/O
 
-## Milestone 6 - Quality and release
+Add structured concurrency with deterministic scheduling by default.
 
-- [x] Add a conformance suite covering every documented grammar rule, built-in,
-  type rule, and diagnostic, including invalid programs.
-- [x] Add runnable examples and documentation links for every new feature.
-- [x] Run CI on Windows, Linux, and macOS with Python 3.10 through 3.14.
-- [x] Add benchmark regression thresholds to CI using representative workloads.
-- [x] Add parser, formatter, and evaluator fuzz tests with minimized failure
-  cases.
-- [x] Complete a manual desktop-editor LSP smoke test and record the tested
-  client configuration.
-- [x] Finalize 1.4 release notes, the 1.3-to-1.4 migration guide, and the
-  compatibility matrix only after the release gates pass.
-- [x] Confirm the documentation index, README, and roadmap links match the
-  shipped release.
+### Language surface
 
-> Local validation passed on Windows with Python 3.13 and 3.14: 294 tests (one
-> skipped), formatting, and benchmark thresholds. GitHub Actions run
-> [#46807362211](https://github.com/YubaSoftware/YubaLANG/actions/runs/46807362211)
-> passed on commit `bbc37cb`, including Windows, Linux, and macOS with Python
-> 3.10 through 3.14, the standalone package build, and YubaPKG integration. The
-> manual VS Code smoke test passed with Generic LSP Client (v2) 0.2.1 using the
-> built-in `plaintext` language ID; the fixture's `type-mismatch` appeared in
-> the Problems panel. See the tested configuration in
-> `docs/tools/language-server.md`.
+- [ ] Add `async func` declarations and `await` expressions across the parser,
+  checker, runtime, formatter, LSP, debugger, and reference.
+- [ ] Add `spawn` and structured task scopes or task groups with fail-fast and
+  aggregated-error modes.
+- [ ] Add cancellation tokens with cooperative checks at await points and loop
+  boundaries.
+- [ ] Add bounded and unbounded channels with backpressure rules.
+- [ ] Add `select` over channel, timeout, and cancellation events.
+- [ ] Add timeouts and deadlines as first-class values.
+- [ ] Ensure resource cleanup and `defer` run when a task completes, fails, or is
+  cancelled.
+
+### Semantics
+
+- [ ] Implement a single-threaded, deterministic default scheduler with a fixed
+  task order for a fixed program.
+- [ ] Document reference-based capture and shared mutable state explicitly,
+  including why the model is or is not safe under scheduling.
+- [ ] Treat await points as cancellation points and wrap blocking
+  standard-library calls instead of faking asynchrony.
+- [ ] Diagnose blocking calls made inside async code.
+- [ ] Never let task failures terminate the process silently; define the
+  unhandled-failure policy.
+- [ ] State ordering and fairness guarantees precisely in the reference.
+
+### Standard library
+
+- [ ] Add async variants for filesystem, process, HTTP, and socket operations.
+- [ ] Add streaming HTTP bodies with backpressure.
+- [ ] Add timers and a virtual clock for deterministic tests.
+- [ ] Add optional TCP/HTTP server helpers only if lifecycle, shutdown, limits,
+  and error behavior are fully specified.
+
+### Testing and tooling
+
+- [ ] Test scheduler order and fairness with the virtual clock and fixed task
+  order.
+- [ ] Test cancellation cleanup, nested groups, and partially completed work.
+- [ ] Test error aggregation for multiple simultaneous failures.
+- [ ] Add debugger support for task listing, suspension, and cancellation.
+- [ ] Add async-aware test-runner timeouts and diagnostics.
+- [ ] Keep formatter and LSP completion, hover, semantic tokens, and folding
+  stable for async syntax.
+- [ ] Document every async API with a deterministic test path and a migration
+  note where behavior can surprise 1.4 code.
+
+**Exit criteria**
+
+- Every async API has a deterministic test path.
+- Cancellation cannot skip resource cleanup.
+- The reference states ordering and fairness guarantees precisely.
+- Blocking calls inside async code are diagnosed.
+
+## Milestone 5 - FFI v2
+
+Widen the C boundary while keeping ownership explicit.
+
+- [ ] Add additional scalar types, pointers, `cstring`/UTF-8 strings, fixed
+  arrays, structs by value and by pointer, and out-parameters.
+- [ ] Add ownership and borrowing annotations for pointers with no hidden copies.
+- [ ] Add callbacks with documented lifetime and thread restrictions.
+- [ ] Add error-code to exception mapping and a documented calling-convention
+  check.
+- [ ] Add build-time ABI validation where platform information is available.
+- [ ] Reject unsupported signatures with actionable diagnostics instead of
+  crashes where detection is possible.
+- [ ] Document a safe wrapper pattern for common library shapes without
+  generating bindings automatically.
+- [ ] Evaluate a non-C extension path, such as WASM or a subprocess protocol, and
+  record a recommendation; implementation stays deferred.
+- [ ] Test strings, structs, callbacks, out-parameters, and error mapping on every
+  supported platform.
+- [ ] State and test async interaction rules for callbacks.
+- [ ] Update the C interoperability guide with memory ownership, platform
+  differences, crash risk, and migration from the 1.4 narrow bridge.
+
+**Exit criteria**
+
+- Unsupported signatures fail with actionable diagnostics rather than crashes
+  where detection is possible.
+- The guide documents memory ownership, platform differences, and crash risk.
+- Every supported platform runs the FFI v2 test matrix.
+- Async interaction rules are stated and tested for callbacks.
+
+## Milestone 6 - Tooling, compatibility, and release gates
+
+- [ ] Add a Debug Adapter Protocol front end over the debugger.
+- [ ] Extend the LSP with large-workspace performance tests, test-explorer
+  integration, and async-diagnostics ordering.
+- [ ] Add function coverage and HTML coverage reports, building on branch
+  coverage from 1.4.
+- [ ] Keep formatter behavior stable under async and bytecode syntax, with
+  idempotence and fuzz coverage over the example catalog.
+- [ ] Update the language server, formatter, debugger, test runner, REPL, and
+  their focused guides for 1.5.
+- [ ] Add manifest features for gated 1.5 capabilities, including async and
+  FFI v2 where projects must declare them.
+- [ ] Update the YubaLANG/YubaPKG compatibility matrix and package tests for 1.5
+  without changing lockfile ownership.
+- [ ] Publish the 1.5 versioned language reference, remove the superseded 1.4
+  reference, and update every link in the documentation index, README, master
+  reference, performance guide, and roadmap.
+- [ ] Write the 1.4-to-1.5 migration guide and 1.5 release notes after the
+  release gates pass.
+- [ ] Update the [1.6+ roadmap](docs/roadmap/1.6.md) with delivered 1.5 evidence
+  and re-scope anything that the measurements invalidate.
+- [ ] Run the full suite, conformance corpus, examples, documentation tests,
+  formatters, benchmarks, and smoke tests on Windows, Linux, and macOS across
+  supported Python versions.
+- [ ] Record a manual editor, debugger, and profiling smoke test with the tested
+  client configurations.
+- [ ] Confirm no 1.4 program changes behavior without documentation and
+  migration guidance.
+
+**Release gates**
+
+- 1.4 suite, conformance suite, examples, and documentation tests pass on
+  Windows, Linux, and macOS across supported Python versions.
+- Performance targets are met and published against the recorded baseline.
+- Async, FFI v2, and bytecode each have a compatibility and migration section.
+- The bytecode path can be disabled; the interpreter path remains supported.
+- No 1.4 program changes behavior without documentation and migration guidance.
 
 ## Deferred with documented rationale
 
-- Concurrency and asynchronous I/O: scheduled for 1.5, where cancellation, error
-  propagation, scheduling, and shared-state rules can be tested together.
-- Interpreter speed work, bytecode/VM targets, and profiling: scheduled for 1.5,
-  gated on measured benchmarks.
-- Broader native FFI types and non-C extension mechanisms: FFI v2 is planned for
-  1.5; non-C extensions remain gated on a concrete integration need.
-- Build/bundle commands: moved to 1.6 after representative generated-code and
-  native dependency use cases are collected.
-- Class-based inheritance and object orientation: require a separate proposal
-  and compatibility plan.
-- Registry resolution and installation: remain a YubaPKG responsibility.
+- **Application build/bundle commands.** Moved to 1.6 so they can target the
+  measured 1.5 runtime and language surface. See the
+  [1.6+ roadmap](docs/roadmap/1.6.md).
+- **Registry resolution and installation.** Remain YubaPKG responsibilities.
+- **Non-C plugin mechanisms.** Evaluated in 1.5; implementation waits for a
+  concrete integration need.
+- **Class-based inheritance and object orientation.** Require a separate
+  object-model proposal and compatibility plan.
+- **A JIT.** Bytecode is the only compilation target considered in 1.5; a JIT is
+  gated on later evidence.
+- **Distributed or multi-process runtimes.** Out of scope until single-process
+  concurrency is stable.
+- **Shared-memory parallelism and async server frameworks.** Deferred until the
+  deterministic async semantics are stable and measured.
 
 ## Completion criteria
 
-A 1.4 change is complete only when its behavior is specified, tested,
-documented in the versioned and master references, covered by migration
-guidance when compatibility is affected, and validated on the platforms
-required by its scope.
+A 1.5 change is complete only when its behavior is specified, tested against the
+recorded baseline or semantic suite, documented in the versioned and master
+references, covered by migration guidance when compatibility is affected, and
+validated on every supported platform.
 
-See [docs/roadmap/1.4.md](docs/roadmap/1.4.md) for sequencing and
-[docs/roadmap/1.5.md](docs/roadmap/1.5.md) for the next release.
+See [docs/roadmap/1.5.md](docs/roadmap/1.5.md) for sequencing and
+[docs/roadmap/1.6.md](docs/roadmap/1.6.md) for the following releases.
