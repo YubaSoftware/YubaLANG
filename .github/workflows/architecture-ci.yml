@@ -56,8 +56,8 @@ jobs:
             tier: tier-2
             platform: linux/386
             image: i386/debian:trixie-slim
-            build: true
-            available: true
+            build: false
+            available: false
           - architecture: riscv32
             tier: tier-2
             platform: linux/riscv32
@@ -110,15 +110,8 @@ jobs:
             "$CONTAINER_IMAGE" \
             sh -eu -c '
               uname -m
-              if [ "$(uname -m)" = "x86_64" ] && [ "$ARCHITECTURE" = "i686" ]; then
-                echo "The i686 container did not run a 32-bit userspace." >&2
-                exit 1
-              fi
-              if [ "$ARCHITECTURE" = "i686" ]; then
-                apt-get update
-                apt-get install -y --no-install-recommends \
-                  ca-certificates python3 python3-pip python-is-python3
-              fi
+              apt-get update
+              apt-get install -y --no-install-recommends ca-certificates git
               python --version
               git config --global --add safe.directory /workspace
               if [ "$ARCHITECTURE" = "i686" ]; then

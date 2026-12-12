@@ -136,7 +136,7 @@ architecture; verify it explicitly.
 | 64-bit ARM | `arm64`, `aarch64` | macOS Apple Silicon | Windows ARM64 and Linux ARM64 require native ARM hardware or a native ARM VM and are not currently official |
 | 32-bit ARMv7 | `armv7l`, `ARM`, `armhf` | None | Tier 1 emulated Linux CI target; build support requires successful native CPython/PyInstaller execution |
 | 32-bit ARMv6 | `armv6l`, `armhf` | None | Tier 1 target; no compatible Python 3.12 container manifest is currently available |
-| 32-bit x86 | `x86`, `i686`, `i386` | None | Tier 2 emulated Linux CI target using an i386 Debian container |
+| 32-bit x86 | `x86`, `i686`, `i386` | None | Tier 2 target; no 32-bit userspace container is currently runnable in CI |
 | RISC-V 64-bit | `riscv64` | None | Tier 1 emulated Linux CI target |
 | RISC-V 32-bit | `riscv32` | None | Tier 2 target; no runnable container/CPython toolchain exists in CI |
 | PowerPC 64-bit little-endian | `ppc64le` | None | Tier 1 emulated Linux CI target |
