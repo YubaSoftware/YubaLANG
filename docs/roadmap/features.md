@@ -97,8 +97,8 @@ committed until the 1.5 async model is stable and measured.
 
 - [ ] Extend application builds to more targets or cross-compilation only with a
   maintained platform port and a concrete distribution need.
-- [ ] Generate C bindings from headers or a declaration file once FFI v2 types
-  and ownership rules are stable.
+- [ ] Generate C bindings from headers or a declaration file once the 1.5 FFI v2
+  types, `std.c` wrappers, and ownership rules are stable.
 - [ ] Evaluate non-C extension mechanisms only if a concrete integration need
   cannot be met through the extended C ABI.
 - [ ] Add more signing, provenance, or attestation formats beyond the 1.6
