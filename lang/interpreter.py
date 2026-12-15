@@ -36,7 +36,7 @@ from .runtime import (
 )
 from .standard_library import is_standard_module, standard_module_functions
 from .string_builtins import resolve
-from .syntax import parse_line, tokenize_line
+from .syntax import tokenize_line
 from .type_system import FunctionReference, format_type, parse_type
 
 
@@ -743,8 +743,7 @@ def execute_lines(
             runtime.debugger.on_line(runtime, source_name, statement_line)
 
         try:
-            node = parse_line(source_line, source_name, statement_line)
-            parts = list(node.tokens) if node is not None else []
+            parts = _split(source_line)
             command = parts[0] if parts else ""
             if command == "return":
                 value = (

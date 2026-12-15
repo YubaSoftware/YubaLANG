@@ -1,0 +1,564 @@
+{
+  "schema_version": 1,
+  "python": "3.14.0",
+  "python_implementation": "CPython",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "machine": "AMD64",
+  "processor": "AMD64 Family 25 Model 116 Stepping 1, AuthenticAMD",
+  "runs": 5,
+  "iterations": 1000,
+  "workloads": {
+    "startup": {
+      "kind": "execute",
+      "iterations": 0,
+      "gated": false,
+      "description": "Empty program startup."
+    },
+    "parse_check": {
+      "kind": "check",
+      "iterations": 1000,
+      "gated": false,
+      "description": "Parse and static-check a mixed program without executing it."
+    },
+    "function_calls": {
+      "kind": "execute",
+      "iterations": 1000,
+      "gated": true,
+      "description": "Repeated no-op function calls."
+    },
+    "loops": {
+      "kind": "execute",
+      "iterations": 1000,
+      "gated": true,
+      "description": "Loop overhead with a simple assignment."
+    },
+    "arithmetic": {
+      "kind": "execute",
+      "iterations": 1000,
+      "gated": true,
+      "description": "Repeated arithmetic without output."
+    },
+    "collection_construction": {
+      "kind": "execute",
+      "iterations": 1000,
+      "gated": true,
+      "description": "List construction by repeated append."
+    },
+    "collection_iteration": {
+      "kind": "execute",
+      "iterations": 1000,
+      "gated": true,
+      "description": "Iterating a generated range and accumulating values."
+    },
+    "record_access": {
+      "kind": "execute",
+      "iterations": 1000,
+      "gated": true,
+      "description": "Repeated record field access."
+    },
+    "record_methods": {
+      "kind": "execute",
+      "iterations": 1000,
+      "gated": true,
+      "description": "Repeated record method calls."
+    },
+    "string_building": {
+      "kind": "execute",
+      "iterations": 1000,
+      "gated": true,
+      "description": "Incremental f-string construction."
+    },
+    "module_loading": {
+      "kind": "execute",
+      "iterations": 1,
+      "gated": true,
+      "description": "Importing and calling eight local modules."
+    },
+    "project": {
+      "kind": "project",
+      "iterations": 1,
+      "gated": true,
+      "description": "Manifest loading, entry resolution, and eight module imports."
+    },
+    "file_io": {
+      "kind": "execute",
+      "iterations": 50,
+      "gated": false,
+      "description": "Repeated text-file write and read."
+    },
+    "process_io": {
+      "kind": "execute",
+      "iterations": 10,
+      "gated": false,
+      "description": "Repeated subprocess creation and collection."
+    },
+    "http_request": {
+      "kind": "execute",
+      "iterations": 10,
+      "gated": false,
+      "description": "Repeated HTTP requests to a local server."
+    },
+    "example_functions": {
+      "kind": "execute",
+      "iterations": 1,
+      "gated": true,
+      "description": "The runnable functions example."
+    },
+    "example_collections": {
+      "kind": "execute",
+      "iterations": 1,
+      "gated": true,
+      "description": "The runnable collections example."
+    }
+  },
+  "peak_traced_bytes": {
+    "startup": 9558406,
+    "parse_check": 9899172,
+    "function_calls": 9558447,
+    "loops": 9705966,
+    "arithmetic": 9712370,
+    "collection_construction": 11138262,
+    "collection_iteration": 9706599,
+    "record_access": 9706665,
+    "record_methods": 9722130,
+    "string_building": 9705736,
+    "module_loading": 9573416,
+    "project": 9578383,
+    "file_io": 9731020,
+    "process_io": 9844273,
+    "http_request": null,
+    "example_functions": 9557418,
+    "example_collections": 9558988
+  },
+  "retained_blocks": {
+    "startup": 69142,
+    "parse_check": 71402,
+    "function_calls": 69215,
+    "loops": 71163,
+    "arithmetic": 71432,
+    "collection_construction": 69950,
+    "collection_iteration": 71164,
+    "record_access": 71284,
+    "record_methods": 70829,
+    "string_building": 71211,
+    "module_loading": 69440,
+    "project": 69479,
+    "file_io": 70901,
+    "process_io": 69316,
+    "http_request": null,
+    "example_functions": 69305,
+    "example_collections": 69299
+  },
+  "seconds": {
+    "startup": {
+      "median": 0.5299125000001368,
+      "minimum": 0.5034209000000374,
+      "maximum": 0.5537598999999318,
+      "samples": [
+        0.5034209000000374,
+        0.5537598999999318,
+        0.5528242999998838,
+        0.5188327000000754,
+        0.5299125000001368
+      ]
+    },
+    "parse_check": {
+      "median": 0.4861577000001489,
+      "minimum": 0.4530843999998524,
+      "maximum": 0.5051690000000235,
+      "samples": [
+        0.49104529999999613,
+        0.4530843999998524,
+        0.5051690000000235,
+        0.47063309999998637,
+        0.4861577000001489
+      ]
+    },
+    "function_calls": {
+      "median": 0.49438869999994495,
+      "minimum": 0.46074189999990267,
+      "maximum": 0.5570597000000816,
+      "samples": [
+        0.46870579999995243,
+        0.5570597000000816,
+        0.46074189999990267,
+        0.49919969999996283,
+        0.49438869999994495
+      ]
+    },
+    "loops": {
+      "median": 0.4949225000000297,
+      "minimum": 0.48851760000002287,
+      "maximum": 0.5541117000000213,
+      "samples": [
+        0.49164329999985057,
+        0.534357,
+        0.5541117000000213,
+        0.48851760000002287,
+        0.4949225000000297
+      ]
+    },
+    "arithmetic": {
+      "median": 0.7228783999998996,
+      "minimum": 0.6929371999999603,
+      "maximum": 0.755105599999979,
+      "samples": [
+        0.7013420000000679,
+        0.7290267999999287,
+        0.6929371999999603,
+        0.755105599999979,
+        0.7228783999998996
+      ]
+    },
+    "collection_construction": {
+      "median": 0.5353055000000495,
+      "minimum": 0.5280652000001282,
+      "maximum": 0.5434652999999798,
+      "samples": [
+        0.5295807999998488,
+        0.5280652000001282,
+        0.5353055000000495,
+        0.5434652999999798,
+        0.542483600000196
+      ]
+    },
+    "collection_iteration": {
+      "median": 0.5642700000000787,
+      "minimum": 0.5313206000000719,
+      "maximum": 0.587693599999966,
+      "samples": [
+        0.5394183000000794,
+        0.5642700000000787,
+        0.5313206000000719,
+        0.5806936999999834,
+        0.587693599999966
+      ]
+    },
+    "record_access": {
+      "median": 0.638713800000005,
+      "minimum": 0.6209877000001143,
+      "maximum": 0.683644299999969,
+      "samples": [
+        0.641852100000051,
+        0.683644299999969,
+        0.638713800000005,
+        0.6350793000001431,
+        0.6209877000001143
+      ]
+    },
+    "record_methods": {
+      "median": 0.6919464000000062,
+      "minimum": 0.6726090999998178,
+      "maximum": 0.730995699999994,
+      "samples": [
+        0.6919464000000062,
+        0.6726090999998178,
+        0.7149435999999696,
+        0.730995699999994,
+        0.6766155000000253
+      ]
+    },
+    "string_building": {
+      "median": 0.5613906000000952,
+      "minimum": 0.5257458000000952,
+      "maximum": 0.566078300000072,
+      "samples": [
+        0.5257458000000952,
+        0.5543482000000495,
+        0.5613906000000952,
+        0.566078300000072,
+        0.5614914999998746
+      ]
+    },
+    "module_loading": {
+      "median": 0.4983945000001313,
+      "minimum": 0.4562726000001476,
+      "maximum": 0.5096692000001894,
+      "samples": [
+        0.5055147000000488,
+        0.4852037000000564,
+        0.4983945000001313,
+        0.4562726000001476,
+        0.5096692000001894
+      ]
+    },
+    "project": {
+      "median": 0.49690269999996417,
+      "minimum": 0.4815277000000151,
+      "maximum": 0.5191672999999355,
+      "samples": [
+        0.5191672999999355,
+        0.5006444000000556,
+        0.4882945000001655,
+        0.4815277000000151,
+        0.49690269999996417
+      ]
+    },
+    "file_io": {
+      "median": 0.844907400000011,
+      "minimum": 0.8370319000000563,
+      "maximum": 0.8630120000000261,
+      "samples": [
+        0.8427404000001388,
+        0.8630120000000261,
+        0.8607933999999204,
+        0.8370319000000563,
+        0.844907400000011
+      ]
+    },
+    "process_io": {
+      "median": 1.0650006000000758,
+      "minimum": 1.036523999999872,
+      "maximum": 1.1004351999999926,
+      "samples": [
+        1.0576304999999593,
+        1.036523999999872,
+        1.0650006000000758,
+        1.0842029999998886,
+        1.1004351999999926
+      ]
+    },
+    "http_request": {
+      "median": 1.0182214999999815,
+      "minimum": 0.9871582999999191,
+      "maximum": 1.0948797999999442,
+      "samples": [
+        1.0194192000001294,
+        1.0150054999999156,
+        1.0948797999999442,
+        1.0182214999999815,
+        0.9871582999999191
+      ]
+    },
+    "example_functions": {
+      "median": 0.4538683000000674,
+      "minimum": 0.43654000000015003,
+      "maximum": 0.5068937999999434,
+      "samples": [
+        0.4491527000000133,
+        0.5068937999999434,
+        0.46104069999955755,
+        0.43654000000015003,
+        0.4538683000000674
+      ]
+    },
+    "example_collections": {
+      "median": 0.5165219999998953,
+      "minimum": 0.4965336999998726,
+      "maximum": 0.5302216000000044,
+      "samples": [
+        0.4988938000001326,
+        0.4965336999998726,
+        0.5302216000000044,
+        0.5165219999998953,
+        0.5216020000002572
+      ]
+    }
+  },
+  "execution_seconds": {
+    "startup": {
+      "median": 0.0007573000000320462,
+      "minimum": 0.0007123000000319735,
+      "maximum": 0.001121500000181186,
+      "samples": [
+        0.0008514999999533757,
+        0.0007573000000320462,
+        0.001121500000181186,
+        0.0007123000000319735,
+        0.0007270999999491323
+      ]
+    },
+    "parse_check": {
+      "median": 0.0011879000001044915,
+      "minimum": 0.0010439999998652638,
+      "maximum": 0.0014516000001094653,
+      "samples": [
+        0.0011879000001044915,
+        0.0010439999998652638,
+        0.0012045999999372725,
+        0.0014516000001094653,
+        0.0010687999999845488
+      ]
+    },
+    "function_calls": {
+      "median": 0.026089299999966897,
+      "minimum": 0.024142600000004677,
+      "maximum": 0.0329305000000204,
+      "samples": [
+        0.027789699999857476,
+        0.024142600000004677,
+        0.0329305000000204,
+        0.026089299999966897,
+        0.025982099999964703
+      ]
+    },
+    "loops": {
+      "median": 0.06913380000014513,
+      "minimum": 0.06245109999986198,
+      "maximum": 0.07815980000009404,
+      "samples": [
+        0.06245109999986198,
+        0.06392980000009629,
+        0.07815980000009404,
+        0.07182290000014291,
+        0.06913380000014513
+      ]
+    },
+    "arithmetic": {
+      "median": 0.25474020000001474,
+      "minimum": 0.23470880000013494,
+      "maximum": 0.2670173999999861,
+      "samples": [
+        0.25474020000001474,
+        0.2670173999999861,
+        0.2500471999999263,
+        0.23470880000013494,
+        0.2646982000001117
+      ]
+    },
+    "collection_construction": {
+      "median": 0.05443549999995412,
+      "minimum": 0.04840919999992366,
+      "maximum": 0.058401500000172746,
+      "samples": [
+        0.058401500000172746,
+        0.056142399999998815,
+        0.05437920000008489,
+        0.04840919999992366,
+        0.05443549999995412
+      ]
+    },
+    "collection_iteration": {
+      "median": 0.07714959999998428,
+      "minimum": 0.07444119999991017,
+      "maximum": 0.08301350000010643,
+      "samples": [
+        0.08150130000012723,
+        0.07714959999998428,
+        0.07444119999991017,
+        0.07506659999990006,
+        0.08301350000010643
+      ]
+    },
+    "record_access": {
+      "median": 0.14507800000001225,
+      "minimum": 0.13353639999991174,
+      "maximum": 0.1583864999997786,
+      "samples": [
+        0.13353639999991174,
+        0.14507800000001225,
+        0.1583864999997786,
+        0.1529296000001068,
+        0.13994159999992917
+      ]
+    },
+    "record_methods": {
+      "median": 0.24014009999996233,
+      "minimum": 0.22288069999990512,
+      "maximum": 0.2639071999999487,
+      "samples": [
+        0.2321506999999201,
+        0.2639071999999487,
+        0.26152030000002924,
+        0.24014009999996233,
+        0.22288069999990512
+      ]
+    },
+    "string_building": {
+      "median": 0.08678929999996399,
+      "minimum": 0.07963620000009541,
+      "maximum": 0.10327689999985523,
+      "samples": [
+        0.08322340000017903,
+        0.07963620000009541,
+        0.08678929999996399,
+        0.08965220000004592,
+        0.10327689999985523
+      ]
+    },
+    "module_loading": {
+      "median": 0.018599700000095254,
+      "minimum": 0.01757820000011634,
+      "maximum": 0.01976520000016535,
+      "samples": [
+        0.018237099999851125,
+        0.01976520000016535,
+        0.018711299999949915,
+        0.018599700000095254,
+        0.01757820000011634
+      ]
+    },
+    "project": {
+      "median": 0.022429099999953905,
+      "minimum": 0.016763200000013967,
+      "maximum": 0.025304100000084873,
+      "samples": [
+        0.022429099999953905,
+        0.023601099999950748,
+        0.020048999999971784,
+        0.025304100000084873,
+        0.016763200000013967
+      ]
+    },
+    "file_io": {
+      "median": 0.3822193999999399,
+      "minimum": 0.3688242000000628,
+      "maximum": 0.3904555999999957,
+      "samples": [
+        0.3822193999999399,
+        0.37293129999989105,
+        0.3861994000001232,
+        0.3904555999999957,
+        0.3688242000000628
+      ]
+    },
+    "process_io": {
+      "median": 0.6106531000000359,
+      "minimum": 0.6014172000000144,
+      "maximum": 0.6169503999999506,
+      "samples": [
+        0.6014172000000144,
+        0.6169503999999506,
+        0.6069281999998566,
+        0.6106531000000359,
+        0.6115658999999596
+      ]
+    },
+    "http_request": {
+      "median": 0.4895575000000463,
+      "minimum": 0.3968460999999479,
+      "maximum": 0.5231705999999576,
+      "samples": [
+        0.5231705999999576,
+        0.4895575000000463,
+        0.4911635999999362,
+        0.48114929999997,
+        0.3968460999999479
+      ]
+    },
+    "example_functions": {
+      "median": 0.002564500000062253,
+      "minimum": 0.0025018000001182372,
+      "maximum": 0.0028732000000672997,
+      "samples": [
+        0.0026275000000168802,
+        0.0025120000000242726,
+        0.0025018000001182372,
+        0.0028732000000672997,
+        0.002564500000062253
+      ]
+    },
+    "example_collections": {
+      "median": 0.001592999999957101,
+      "minimum": 0.0013619999999718857,
+      "maximum": 0.0033554999999978463,
+      "samples": [
+        0.0033554999999978463,
+        0.0018632999999681488,
+        0.001592999999957101,
+        0.0014001999998072279,
+        0.0013619999999718857
+      ]
+    }
+  }
+}

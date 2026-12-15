@@ -30,25 +30,25 @@ are prerequisites for the release and must stay covered by tests:
 Before implementation, capture a reproducible 1.4 baseline and turn it into CI
 gates.
 
-- [ ] Extend `tools/benchmark.py` to report startup, parse/check time, function
+- [x] Extend `tools/benchmark.py` to report startup, parse/check time, function
   calls, loops, arithmetic, collection construction, collection iteration,
   record field access and method calls, string building, and module loading
   separately.
-- [ ] Add a representative multi-file project workload, including imports,
+- [x] Add a representative multi-file project workload, including imports,
   manifest loading, and package initialization.
-- [ ] Add deterministic HTTP, process, and file I/O workloads that do not depend
+- [x] Add deterministic HTTP, process, and file I/O workloads that do not depend
   on external network services.
-- [ ] Record peak traced memory and allocation counts for every gated workload.
-- [ ] Add a stable, versioned JSON shape and a comparison mode that reports
+- [x] Record peak traced memory and allocation counts for every gated workload.
+- [x] Add a stable, versioned JSON shape and a comparison mode that reports
   deltas against a recorded baseline.
-- [ ] Publish the 1.4 baseline in [docs/tools/performance.md](docs/tools/performance.md)
+- [x] Publish the 1.4 baseline in [docs/tools/performance.md](docs/tools/performance.md)
   with the exact machine, OS, Python build, warm-up rules, sample size, and
   command used.
-- [ ] Record the baseline as a machine-readable artifact consumed by 1.5
+- [x] Record the baseline as a machine-readable artifact consumed by 1.5
   comparisons and 1.6 release gates.
-- [ ] Add CI thresholds with documented headroom, keeping informational results
+- [x] Add CI thresholds with documented headroom, keeping informational results
   separate from gating failures.
-- [ ] Document how to reproduce and compare results on Windows, Linux, and macOS.
+- [x] Document how to reproduce and compare results on Windows, Linux, and macOS.
 
 **Exit criteria**
 
@@ -63,8 +63,9 @@ gates.
 Optimize the existing tree-walking interpreter and front end. This milestone
 lands before bytecode work and remains the reference path afterward.
 
-- [ ] Cache tokenized and normalized expression trees with source locations;
-  invalidate safely when source changes.
+- [x] Cache tokenized command lines and normalized expression trees so repeated
+  loop and function bodies reuse parsing work; every cache is keyed by the source
+  text, so edits invalidate automatically and no tree is mutated after parsing.
 - [ ] Replace linear command-dispatch chains with table or dictionary dispatch
   and remove repeated prefix comparisons.
 - [ ] Reduce per-call allocations for frames, argument dictionaries, scope

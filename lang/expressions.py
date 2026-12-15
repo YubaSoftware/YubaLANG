@@ -3,6 +3,7 @@
 import ast
 import operator
 import re
+from functools import lru_cache
 from typing import Any, Callable
 
 from .runtime import LambdaValue, RecordValue, Runtime, UserFunction
@@ -463,7 +464,14 @@ def _rewrite_optional(source: str) -> str:
     return "".join(result)
 
 
+@lru_cache(maxsize=8192)
 def parse_expression(source: str) -> ast.expr:
+    """Parse and validate an expression, reusing trees for identical source.
+
+    The cache is keyed by the normalized source text, so editing a source line
+    produces a new key automatically; no cross-run invalidation is required. The
+    returned tree is treated as immutable by every caller, so sharing it is safe.
+    """
     try:
         expression = ast.parse(
             _normalize(_rewrite_optional(_rewrite_coalesce(source))),

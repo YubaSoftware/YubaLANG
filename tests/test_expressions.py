@@ -282,5 +282,64 @@ class ExpressionTests(unittest.TestCase):
         self.assertTrue(any("condition has type 'int'" in item for item in messages))
 
 
+class InterpreterCacheTests(unittest.TestCase):
+    def setUp(self):
+        parse_expression.cache_clear()
+
+    def test_identical_expression_source_reuses_the_parsed_tree(self):
+        first = parse_expression("1 + 2 * 3")
+        second = parse_expression("1 + 2 * 3")
+        self.assertIs(first, second)
+        self.assertGreaterEqual(parse_expression.cache_info().hits, 1)
+
+    def test_cached_tree_is_reevaluated_against_each_runtime(self):
+        source = "value + 1"
+        first = Runtime()
+        first.define_var("value", "int", 1)
+        second = Runtime()
+        second.define_var("value", "int", 41)
+        self.assertEqual(evaluate_expression(source, first), 2)
+        self.assertEqual(evaluate_expression(source, second), 42)
+
+    def test_invalid_expressions_still_raise_when_cached(self):
+        for _ in range(2):
+            with self.assertRaises(SyntaxError):
+                parse_expression("1 if true else 0")
+
+    def test_repeated_loop_body_preserves_diagnostics(self):
+        source = [
+            "loop for 2",
+            "    text output missing_variable",
+            "endloop",
+        ]
+        outputs = []
+        for _ in range(2):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output), self.assertRaises(SystemExit):
+                execute_lines(source, source_name="loop-error.yl")
+            outputs.append(output.getvalue())
+        self.assertEqual(outputs[0], outputs[1])
+        self.assertIn("loop-error.yl:2:17", outputs[0])
+        self.assertIn(
+            "Variable 'missing_variable' is not defined.", outputs[0]
+        )
+
+    def test_repeated_loop_execution_is_deterministic(self):
+        source = [
+            "define var total: int = 0",
+            "loop for 3",
+            "    set total = total + 2",
+            "endloop",
+            "text output total",
+        ]
+        outputs = []
+        for _ in range(2):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                execute_lines(source, source_name="loop.yl")
+            outputs.append(output.getvalue())
+        self.assertEqual(outputs, ["6\n", "6\n"])
+
+
 if __name__ == "__main__":
     unittest.main()
