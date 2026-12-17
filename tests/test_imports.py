@@ -220,7 +220,11 @@ class LazyImportStartupTests(unittest.TestCase):
             program = Path(directory) / "empty.yl"
             program.write_text("", encoding="utf-8")
             code = (
+                "import pathlib\n"
                 "import sys\n"
+                "# Python before 3.13 imports urllib.parse from pathlib for as_uri.\n"
+                "# Remove that stdlib-side load so the test measures YubaLANG only.\n"
+                "sys.modules.pop('urllib.parse', None)\n"
                 f"sys.argv = ['YubaLANG.py', {str(program)!r}]\n"
                 "import YubaLANG\n"
                 "YubaLANG.main()\n"
