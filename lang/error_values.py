@@ -8,8 +8,6 @@ Python exception objects or tracebacks to the program.
 from __future__ import annotations
 
 import re
-import sqlite3
-import zipfile
 from typing import Any
 
 from .diagnostic_codes import code_for_runtime
@@ -141,9 +139,13 @@ def kind_for_error(error: BaseException) -> str:
     explicit = getattr(error, "kind", None)
     if isinstance(explicit, str) and explicit:
         return explicit
+    # Import optional error types only when classifying an exception so
+    # ordinary scripts do not pay for sqlite3/zipfile at startup.
+    import sqlite3
+
     if isinstance(error, sqlite3.Error):
         return "sqlite"
-    if isinstance(error, zipfile.BadZipFile):
+    if error.__class__.__module__ == "zipfile" and error.__class__.__name__ == "BadZipFile":
         return "archive"
     if isinstance(error, re.error):
         return "regex"

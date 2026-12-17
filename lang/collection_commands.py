@@ -9,14 +9,18 @@ def execute_collection_command(parts: list[str], runtime: Runtime) -> None:
         raise SyntaxError(f"Usage: {collection_type} <operation> <variable> [arguments]")
     action, name = parts[1], parts[2]
     variable = runtime.require_var(name)
-    if parse_type(variable["type"]).name != collection_type:
+    variable_type = variable["type"]
+    if variable_type != collection_type and parse_type(variable_type).name != collection_type:
         raise TypeError(f"Variable '{name}' is not of type '{collection_type}'.")
     collection = variable["value"]
 
     if collection_type == "list" and action == "append" and len(parts) == 4:
         value = resolve(parts[3], runtime)
-        candidate = [*collection, value]
-        runtime.validate_container_mutation(collection, candidate)
+        runtime.validate_container_mutation(
+            collection,
+            candidate_factory=lambda: [*collection, value],
+            new_size=len(collection) + 1,
+        )
         collection.append(value)
         return
     if collection_type == "list" and action == "set" and len(parts) == 5:
@@ -35,8 +39,11 @@ def execute_collection_command(parts: list[str], runtime: Runtime) -> None:
         return
     if collection_type == "dict" and action == "set" and len(parts) == 5:
         key, value = resolve(parts[3], runtime), resolve(parts[4], runtime)
-        candidate = {**collection, key: value}
-        runtime.validate_container_mutation(collection, candidate)
+        runtime.validate_container_mutation(
+            collection,
+            candidate_factory=lambda: {**collection, key: value},
+            new_size=len(collection) + (key not in collection),
+        )
         collection[key] = value
         return
     if collection_type == "dict" and action == "get" and len(parts) == 5:
@@ -46,7 +53,11 @@ def execute_collection_command(parts: list[str], runtime: Runtime) -> None:
     if collection_type == "set" and action in ("add", "remove") and len(parts) == 4:
         value = resolve(parts[3], runtime)
         if action == "add":
-            runtime.validate_container_mutation(collection, collection | {value})
+            runtime.validate_container_mutation(
+                collection,
+                candidate_factory=lambda: collection | {value},
+                new_size=len(collection) + (value not in collection),
+            )
             collection.add(value)
         else:
             collection.remove(value)

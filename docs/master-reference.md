@@ -796,7 +796,14 @@ requires valid quoting and matched block structure. See the
 Python allocations, synthetic function/arithmetic/collection workloads, and
 runnable example workloads. `--runs` and `--iterations` adjust samples and
 workload size; `--json` selects machine-readable output. Traced allocations
-are not process RSS. See [runtime performance](tools/performance.md).
+are not process RSS. The [runtime performance report](tools/performance.md)
+records the 1.4 baseline and the 1.5 interpreter-speed results; the
+[profiling guide](tools/profiling.md) explains how to use the benchmark and
+Python's built-in profiler to find the next bottleneck. The Milestone 1
+optimizations cache parsing and type information, intern names, use typed
+assignment/arithmetic/comparison and lazy mutation-validation fast paths, cache
+import metadata, and remove avoidable standard-library copies while preserving
+diagnostics and error locations.
 
 ## Language server
 

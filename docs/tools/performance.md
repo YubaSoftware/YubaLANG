@@ -141,30 +141,102 @@ invalidation is required, and parsed trees are never mutated after parsing.
 Isolated in-process measurements on the same machine showed a **3.5x** speedup for
 repeated expression evaluation and a **2.5x** speedup for repeated loop bodies.
 
-Rerunning the benchmark against the 1.4 reference baseline with the same
-command produced these in-process execution medians (five runs, 1,000 iterations;
-a representative run on the machine above):
+Additional 1.5 work in the same pass removes per-line dispatch overhead, trims
+call setup allocations, and stops importing tools and standard-library modules
+that a script never uses:
+
+- Normal commands are looked up in a handler table instead of walking a long
+  if/elif chain, and `execute_lines` routes ordinary commands directly after a
+  single membership check.
+- Plain positional calls with no defaults, variadics, generics, or keywords use
+  a fast path that builds the local scope directly, skipping intermediate
+  argument dictionaries, slices, and substitution closures. Typed parameters,
+  float coercion, and error diagnostics still follow the general path's rules.
+- The CLI imports the LSP, test runner, REPL, formatter, debugger, and package
+  command modules only in the branches that need them. Standard-library modules
+  defer optional dependencies such as `urllib.request`, `sqlite3`, `zipfile`,
+  `datetime`, `csv`, `shutil`, and `subprocess` until the module is imported or
+  called. A plain script run no longer loads those stacks.
+
+The remaining Milestone 1 work targets the hot paths inside that optimized
+interpreter:
+
+- Identifier and command tokens are interned when a line is tokenized, parsed
+  type specifications are cached with a bounded `lru_cache`, and user functions
+  precompute their parameter type slots. Variable lookup checks the innermost
+  scope directly before walking enclosing scopes, while closures, block scopes,
+  global scope, and module scope still resolve through the general lookup rules.
+- Assignment uses direct checks for the common `int`, `string`, `bool`, and
+  `float` cases, including float widening and `bool`-is-not-`int` rejection, and
+  falls back to the general matcher for aliases, records, unions, and generics.
+  The expression evaluator is module-level and has integer arithmetic and
+  comparison fast paths; non-integers, booleans, and error cases still use the
+  general operator path.
+- Container-mutation validation skips scalar and unconstrained variables, and
+  list `append`, set `add`, and other common mutations materialize the candidate
+  collection only when a typed variable actually refers to it. Size limits and
+  nested container-element validation still run before the mutation.
+- Runtime import state caches project roots, manifests, lockfiles, resolved
+  dependencies, and module file paths. Package dependency checking shares
+  manifest and lockfile caches across recursive dependency checks, so repeated
+  imports and project runs do not re-read unchanged metadata.
+- Standard-library wrappers drop avoidable `bytes(...)` copies for `bytearray`
+  inputs in `std.fs`, `std.encoding`, `std.hash`, and `std.io`, and pathlib
+  helpers no longer repeat type validation already done by the wrapped helper.
+  A `cProfile` pass over the file/encoding/hash workload showed most time spent
+  in `fsync`, `open`, and `os.replace` rather than the wrappers; remaining
+  wrapper time is now dominated by unavoidable I/O and hashing.
+- Regression tests cover identifier interning, type-parser reuse, scope lookup
+  with closures and blocks, typed assignment and alias fallback, integer
+  arithmetic/comparison equivalence, mutation validation and size-limit
+  diagnostics, manifest/lockfile read counts during imports, and bytearray
+  standard-library wrappers. Error messages and source locations are checked
+  alongside the optimized values.
+
+## 1.5 interpreter-speed report
+
+Rerunning the benchmark against the recorded 1.4 reference baseline with the
+same command produced these medians (five runs, 1,000 iterations; a
+representative run on the machine above):
 
 | Workload | 1.4 execution | 1.5 execution | Change |
 | --- | ---: | ---: | ---: |
-| Function calls | 0.0261 s | 0.0100 s | -61.7% |
-| Loops | 0.0691 s | 0.0245 s | -64.5% |
-| Arithmetic | 0.2547 s | 0.0842 s | -66.9% |
-| Collection construction | 0.0544 s | 0.0260 s | -52.3% |
-| Collection iteration | 0.0771 s | 0.0275 s | -64.4% |
-| Record access | 0.1451 s | 0.0332 s | -77.1% |
-| Record methods | 0.2401 s | 0.0516 s | -78.5% |
-| String building | 0.0868 s | 0.0244 s | -71.9% |
-| Module loading | 0.0186 s | 0.0182 s | -2.0% |
-| Project | 0.0224 s | 0.0167 s | -25.6% |
-| Example functions | 0.0026 s | 0.0014 s | -45.2% |
-| Example collections | 0.0016 s | 0.0011 s | -29.3% |
+| Function calls | 0.0261 s | 0.0128 s | -50.8% |
+| Loops | 0.0691 s | 0.0202 s | -70.8% |
+| Arithmetic | 0.2547 s | 0.0515 s | -79.8% |
+| Collection construction | 0.0544 s | 0.0237 s | -56.4% |
+| Collection iteration | 0.0772 s | 0.0223 s | -71.1% |
+| Record access | 0.1451 s | 0.0266 s | -81.7% |
+| Record methods | 0.2401 s | 0.0464 s | -80.7% |
+| String building | 0.0868 s | 0.0238 s | -72.6% |
+| Module loading | 0.0186 s | 0.0111 s | -40.1% |
+| Project | 0.0224 s | 0.0132 s | -40.9% |
+| File I/O | 0.3822 s | 0.3759 s | -1.7% |
+| Process I/O | 0.6107 s | 0.6328 s | +3.6% |
+| HTTP request | 0.4896 s | 0.3772 s | -22.9% |
+| Example functions | 0.0026 s | 0.0009 s | -63.8% |
+| Example collections | 0.0016 s | 0.0017 s | +8.8% |
 
-Peak traced memory and retained block counts were unchanged within measurement
-noise (roughly +/-0.2%). These results clear the provisional 2x targets for
-function calls, loops, and arithmetic and the 1.5x targets for collections.
-Process time is still dominated by Python startup, so the separate startup target
-remains open; deferring optional tool imports is the next Milestone 1 task. The
-numbers above come from a noisy host, so treat the deltas as representative
-rather than exact; the isolated 3.5x and 2.5x measurements are the durable
-evidence for the cache change.
+Against the 1.4 baseline:
+
+| Target | 1.4 -> 1.5 result | Status |
+| --- | ---: | --- |
+| Startup at least 40% faster | Process median 0.5299 s -> 0.2692 s (-49.2%) | Met |
+| Function calls at least 2x throughput | 0.0261 s -> 0.0128 s (2.03x) | Met |
+| Loops at least 2x throughput | 0.0691 s -> 0.0202 s (3.42x) | Met |
+| Arithmetic at least 2x throughput | 0.2547 s -> 0.0515 s (4.95x) | Met |
+| Collection construction at least 1.5x throughput | 0.0544 s -> 0.0237 s (2.29x) | Met |
+| Collection iteration at least 1.5x throughput | 0.0772 s -> 0.0223 s (3.46x) | Met |
+| Memory no regression above 10% | Gated peak traced bytes roughly 42% to 45% lower; retained blocks roughly 48% to 49% lower | Met |
+
+No provisional targets were renegotiated. `process_io` is informational and
+includes subprocess startup noise, while `example_collections` is a sub-2 ms
+single-run measurement whose execution median moved slightly upward while its
+process median fell 38.4%; both remain within the gated CI check, which passes
+on the same host. The numbers come from a noisy host, so treat individual
+deltas as representative rather than exact; the isolated 3.5x and 2.5x cache
+measurements remain the durable evidence for the cache change, and the full
+suite plus the benchmark regression check (`--check`) validates that the
+optimizations preserve behavior and diagnostics.
+
+See the [profiling guide](profiling.md) for finding the next bottleneck.

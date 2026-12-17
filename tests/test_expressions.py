@@ -1,11 +1,13 @@
 import contextlib
 import io
+import sys
 import unittest
 
 from lang.expressions import evaluate_expression, parse_expression
 from lang.interpreter import Runtime, execute_lines
 from lang.lsp import analyze_document
-from lang.syntax import parse_program
+from lang.syntax import parse_program, tokenize_line
+from lang.type_system import parse_type
 from lang.typecheck import check_types
 
 
@@ -339,6 +341,262 @@ class InterpreterCacheTests(unittest.TestCase):
                 execute_lines(source, source_name="loop.yl")
             outputs.append(output.getvalue())
         self.assertEqual(outputs, ["6\n", "6\n"])
+
+
+class InterpreterOptimizationTests(unittest.TestCase):
+    def test_plain_call_fast_path_matches_typed_and_float_semantics(self):
+        runtime = Runtime()
+        source = [
+            "func define scaled value:int factor:float -> float",
+            "    return value * factor",
+            "endfunc",
+            "define var result: float = 0.0",
+            "func call scaled 3 2.5 -> result",
+        ]
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            execute_lines(source, runtime, "calls.yl")
+        self.assertEqual(runtime.require_var("result")["value"], 7.5)
+
+    def test_call_fast_path_keeps_diagnostics_and_locations(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), self.assertRaises(SystemExit):
+            execute_lines(
+                [
+                    "func define takes value:int",
+                    "    return value",
+                    "endfunc",
+                    "func call takes \"wrong\"",
+                ],
+                Runtime(),
+                "call-error.yl",
+            )
+        self.assertIn("call-error.yl:4:1", output.getvalue())
+        self.assertIn(
+            "parameter 'value' requires type 'int', got 'string'.",
+            output.getvalue(),
+        )
+
+    def test_generic_variadic_and_keyword_calls_still_use_general_path(self):
+        runtime = Runtime()
+        source = [
+            "func define identity<T> value:T -> T",
+            "    return value",
+            "endfunc",
+            "func define collect *values:int",
+            "    return values",
+            "endfunc",
+            "func define add a:int b:int -> int",
+            "    return a + b",
+            "endfunc",
+            "define var generic: int = 0",
+            "define var variadic: tuple = ()",
+            "define var keyword: int = 0",
+            "func call identity<int> 7 -> generic",
+            "func call collect 1 2 3 -> variadic",
+            "func call add 2 b=5 -> keyword",
+        ]
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            execute_lines(source, runtime, "general-calls.yl")
+        self.assertEqual(runtime.require_var("generic")["value"], 7)
+        self.assertEqual(runtime.require_var("variadic")["value"], (1, 2, 3))
+        self.assertEqual(runtime.require_var("keyword")["value"], 7)
+
+    def test_dispatch_table_routes_set_and_type_commands(self):
+        runtime = Runtime()
+        source = [
+            "type define Count = int",
+            "define var values: set = {1, 2}",
+            "define var total: Count = 4",
+            "define var kind: string = \"\"",
+            "set add values 3",
+            "set total = total + 1",
+            "type values kind",
+        ]
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            execute_lines(source, runtime, "dispatch.yl")
+        self.assertEqual(runtime.require_var("values")["value"], {1, 2, 3})
+        self.assertEqual(runtime.require_var("total")["value"], 5)
+        self.assertEqual(runtime.require_var("kind")["value"], "set")
+
+    def test_unknown_command_preserves_diagnostic_location(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), self.assertRaises(SystemExit):
+            execute_lines(["unknown thing"], Runtime(), "dispatch-error.yl")
+        self.assertIn("dispatch-error.yl:1:1", output.getvalue())
+        self.assertIn("Unknown command: unknown", output.getvalue())
+
+    def test_identifier_tokens_are_interned_and_parse_types_are_cached(self):
+        first = tokenize_line("set value = 1")
+        second = tokenize_line("set value = 1")
+        self.assertIs(first[1], second[1])
+        self.assertIs(first[1], sys.intern("value"))
+        self.assertIs(first[0], sys.intern("set"))
+        self.assertIs(
+            tokenize_line("define var value: int = 1")[3],
+            sys.intern("int"),
+        )
+
+        parse_type.cache_clear()
+        one = parse_type("dict[string, list[int]]")
+        two = parse_type("dict[string, list[int]]")
+        self.assertIs(one, two)
+        self.assertGreaterEqual(parse_type.cache_info().hits, 1)
+        for _ in range(2):
+            with self.assertRaises(ValueError):
+                parse_type("list[")
+
+    def test_scope_lookup_handles_locals_closures_blocks_and_globals(self):
+        runtime = Runtime()
+        source = [
+            "define var base: int = 10",
+            "func define compute value:int -> int",
+            "    define var local: int = value + base",
+            "    if true",
+            "        define var local: int = local + 5",
+            "        define var inside: int = local",
+            "    endif",
+            "    return local + base",
+            "endfunc",
+            "define var result: int = 0",
+            "func call compute 2 -> result",
+        ]
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            execute_lines(source, runtime, "scope.yl")
+        self.assertEqual(runtime.require_var("result")["value"], 22)
+        source = [
+            "func define placeholder -> int",
+            "    return 0",
+            "endfunc",
+            "func define make_counter -> () -> int",
+            "    define var count: int = 0",
+            "    func define increment -> int",
+            "        set count = count + 1",
+            "        return count",
+            "    endfunc",
+            "    return increment",
+            "endfunc",
+            "define var counter: ()->int = placeholder",
+            "func call make_counter -> counter",
+            "define var first: int = 0",
+            "func call counter -> first",
+        ]
+        with contextlib.redirect_stdout(io.StringIO()):
+            execute_lines(source, runtime, "closure.yl")
+        self.assertEqual(runtime.require_var("first")["value"], 1)
+
+    def test_typed_assignment_fast_paths_and_alias_fallback(self):
+        runtime = Runtime()
+        runtime.define_var("count", "int", 1)
+        runtime.assign_var("count", 8)
+        self.assertEqual(runtime.require_var("count")["value"], 8)
+        with self.assertRaisesRegex(TypeError, "Cannot assign a bool value .* 'int'"):
+            runtime.assign_var("count", True)
+
+        runtime.define_var("ratio", "float", 0.0)
+        runtime.assign_var("ratio", 3)
+        self.assertEqual(runtime.require_var("ratio")["value"], 3.0)
+        self.assertEqual(runtime.require_var("ratio")["type"], "float")
+        with self.assertRaisesRegex(TypeError, "Cannot assign a bool value"):
+            runtime.assign_var("ratio", False)
+
+        runtime.define_var("label", "string", "old")
+        runtime.assign_var("label", "new")
+        self.assertEqual(runtime.require_var("label")["value"], "new")
+        runtime.define_var("flag", "bool", False)
+        runtime.assign_var("flag", True)
+        self.assertTrue(runtime.require_var("flag")["value"])
+
+        runtime.type_aliases["int"] = parse_type("string")
+        runtime.define_var("aliased", "int", "old")
+        runtime.assign_var("aliased", "alias wins")
+        self.assertEqual(runtime.require_var("aliased")["value"], "alias wins")
+
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), self.assertRaises(SystemExit):
+            execute_lines(
+                ["define var total: int = 1", "set total = true"],
+                Runtime(),
+                "assign-error.yl",
+            )
+        self.assertIn("assign-error.yl:2:1", output.getvalue())
+        self.assertIn("Cannot assign a bool value", output.getvalue())
+
+    def test_integer_arithmetic_and_comparison_fast_paths(self):
+        runtime = Runtime()
+        cases = {
+            "7 + 3": 10,
+            "7 - 3": 4,
+            "7 * 3": 21,
+            "7 / 2": 3.5,
+            "7 // 2": 3,
+            "7 % 2": 1,
+            "2 ** 9": 512,
+            "2 + 3 < 6": True,
+            "2 + 3 <= 5": True,
+            "2 + 3 > 6": False,
+            "2 + 3 >= 5": True,
+            "2 + 3 == 5": True,
+            "2 + 3 != 5": False,
+            "true == 1": True,
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                result = evaluate_expression(source, runtime)
+                self.assertEqual(result, expected)
+        with self.assertRaisesRegex(TypeError, "Arithmetic operators require numeric"):
+            evaluate_expression("true + 1", runtime)
+        with self.assertRaises(TypeError):
+            evaluate_expression("1 < 'x'", runtime)
+        with self.assertRaises(ZeroDivisionError):
+            evaluate_expression("1 // 0", runtime)
+
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), self.assertRaises(SystemExit):
+            execute_lines(
+                ["define var bad: bool = false", "set bad = 1 < 'x'"],
+                Runtime(),
+                "compare-error.yl",
+            )
+        self.assertIn("compare-error.yl:2:1", output.getvalue())
+
+    def test_collection_mutation_fast_paths_preserve_validation(self):
+        runtime = Runtime()
+        runtime.define_var("values", "list[int]", [1])
+        evaluate_expression("values.append(2)", runtime)
+        self.assertEqual(runtime.require_var("values")["value"], [1, 2])
+        with self.assertRaisesRegex(TypeError, "Mutation would violate"):
+            evaluate_expression("values.append('bad')", runtime)
+        self.assertEqual(runtime.require_var("values")["value"], [1, 2])
+
+        runtime.define_var("mapping", "dict[string, list[int]]", {"a": [1]})
+        with self.assertRaisesRegex(TypeError, "Mutation would violate"):
+            evaluate_expression("mapping['a'].append('bad')", runtime)
+        evaluate_expression("mapping['a'].append(2)", runtime)
+        self.assertEqual(runtime.require_var("mapping")["value"], {"a": [1, 2]})
+
+        runtime.define_var("tags", "set[string]", {"a"})
+        evaluate_expression("tags.add('b')", runtime)
+        self.assertEqual(runtime.require_var("tags")["value"], {"a", "b"})
+        with self.assertRaisesRegex(TypeError, "Mutation would violate"):
+            evaluate_expression("tags.add(3)", runtime)
+
+        limited = Runtime(max_collection_size=2)
+        limited.define_var("items", "list[int]", [1])
+        execute_lines(["list append items 2"], limited)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), self.assertRaises(SystemExit):
+            execute_lines(
+                ["list append items 3"],
+                limited,
+                "mutation-error.yl",
+            )
+        self.assertIn("mutation-error.yl:1:1", output.getvalue())
+        self.assertIn("exceeds the maximum of 2", output.getvalue())
+        self.assertEqual(limited.require_var("items")["value"], [1, 2])
 
 
 if __name__ == "__main__":

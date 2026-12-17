@@ -273,60 +273,77 @@ def _validate_mutation(
     if isinstance(receiver, RecordValue):
         return
     if name == "append" and arguments:
-        runtime.validate_container_mutation(receiver, [*receiver, arguments[0]])
+        runtime.validate_container_mutation(
+            receiver,
+            candidate_factory=lambda: [*receiver, arguments[0]],
+            new_size=len(receiver) + 1,
+        )
     elif name == "insert" and len(arguments) >= 2:
         candidate = list(receiver)
         candidate.insert(arguments[0], arguments[1])
         runtime.validate_container_mutation(receiver, candidate)
     elif name == "extend" and arguments:
         candidate = [*receiver, *arguments[0]]
-        runtime.validate_container_mutation(receiver, candidate)
-    elif name == "add" and arguments:
-        runtime.validate_container_mutation(receiver, receiver | {arguments[0]})
-    elif name == "update" and isinstance(receiver, set) and arguments:
         runtime.validate_container_mutation(
-            receiver, receiver | set(arguments[0])
+            receiver, candidate, new_size=len(candidate)
+        )
+    elif name == "add" and arguments:
+        runtime.validate_container_mutation(
+            receiver,
+            candidate_factory=lambda: receiver | {arguments[0]},
+            new_size=len(receiver) + (arguments[0] not in receiver),
+        )
+    elif name == "update" and isinstance(receiver, set) and arguments:
+        candidate = receiver | set(arguments[0])
+        runtime.validate_container_mutation(
+            receiver, candidate, new_size=len(candidate)
         )
 
 
-def _sequence_items(elts: list[ast.expr], evaluate) -> list[Any]:
+def _sequence_items(
+    elts: list[ast.expr], runtime: Runtime, local_values: dict[str, Any] | None
+) -> list[Any]:
     items: list[Any] = []
     for item in elts:
         if isinstance(item, ast.Starred):
-            expanded = evaluate(item.value)
+            expanded = _evaluate_node(item.value, runtime, local_values)
             if not isinstance(expanded, (list, tuple, set)):
                 raise TypeError(
                     "Starred values must be a list, tuple, or set."
                 )
             items.extend(expanded)
         else:
-            items.append(evaluate(item))
+            items.append(_evaluate_node(item, runtime, local_values))
     return items
 
 
-def _call_arguments(node: ast.Call, evaluate) -> tuple[list[Any], dict[str, Any]]:
+def _call_arguments(
+    node: ast.Call, runtime: Runtime, local_values: dict[str, Any] | None
+) -> tuple[list[Any], dict[str, Any]]:
     arguments: list[Any] = []
     for argument in node.args:
         if isinstance(argument, ast.Starred):
-            expanded = evaluate(argument.value)
+            expanded = _evaluate_node(argument.value, runtime, local_values)
             if not isinstance(expanded, (list, tuple)):
                 raise TypeError(
                     "Starred call arguments must be a list or tuple."
                 )
             arguments.extend(expanded)
         else:
-            arguments.append(evaluate(argument))
+            arguments.append(_evaluate_node(argument, runtime, local_values))
     keyword_arguments: dict[str, Any] = {}
     for keyword in node.keywords:
         if keyword.arg is None:
-            expanded = evaluate(keyword.value)
+            expanded = _evaluate_node(keyword.value, runtime, local_values)
             if not isinstance(expanded, dict):
                 raise TypeError("Keyword unpacking requires a dictionary.")
             if not all(isinstance(key, str) for key in expanded):
                 raise TypeError("Keyword argument names must be strings.")
             keyword_arguments.update(expanded)
         else:
-            keyword_arguments[keyword.arg] = evaluate(keyword.value)
+            keyword_arguments[keyword.arg] = _evaluate_node(
+                keyword.value, runtime, local_values
+            )
     return arguments, keyword_arguments
 
 
@@ -627,300 +644,344 @@ def _number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def evaluate_expression(source: str, runtime: Runtime) -> Any:
-    expression = parse_expression(source)
-
-    def evaluate(
-        node: ast.expr, local_values: dict[str, Any] | None = None
-    ) -> Any:
-        if isinstance(node, ast.Constant):
-            if isinstance(node.value, (str, int, float, bool, type(None))):
-                return node.value
-            raise SyntaxError("Unsupported literal in expression.")
-        if isinstance(node, ast.Name):
-            if local_values is not None and node.id in local_values:
-                return local_values[node.id]
-            variable = runtime.get_var(node.id)
-            if variable is None:
-                raise ValueError(f"Variable '{node.id}' is not defined.")
-            return variable["value"]
-        if isinstance(node, ast.List):
-            return _sequence_items(node.elts, lambda item: evaluate(item, local_values))
-        if isinstance(node, ast.Tuple):
-            return tuple(
-                _sequence_items(node.elts, lambda item: evaluate(item, local_values))
-            )
-        if isinstance(node, ast.Set):
-            return set(
-                _sequence_items(node.elts, lambda item: evaluate(item, local_values))
-            )
-        if isinstance(node, ast.Dict):
-            result: dict[Any, Any] = {}
-            for key, value in zip(node.keys, node.values):
-                if key is None:
-                    expanded = evaluate(value, local_values)
-                    if not isinstance(expanded, dict):
-                        raise TypeError(
-                            "Dictionary unpacking requires a dictionary."
-                        )
-                    result.update(expanded)
-                else:
-                    result[evaluate(key, local_values)] = evaluate(
-                        value, local_values
-                    )
-            return result
-        if isinstance(node, ast.JoinedStr):
-            return "".join(str(evaluate(value, local_values)) for value in node.values)
-        if isinstance(node, ast.FormattedValue):
-            value = evaluate(node.value, local_values)
-            if node.conversion == ord("s"):
-                value = str(value)
-            elif node.conversion == ord("r"):
-                value = repr(value)
-            elif node.conversion == ord("a"):
-                value = ascii(value)
-            elif node.conversion != -1:
-                raise SyntaxError("Unsupported conversion in f-string.")
-            format_spec = (
-                evaluate(node.format_spec, local_values)
-                if node.format_spec is not None else ""
-            )
-            return format(value, format_spec)
-        if isinstance(node, ast.ListComp):
-            generator = node.generators[0]
-            iterable = evaluate(generator.iter, local_values)
-            result = []
-            for value in iterable:
-                comprehension_values = dict(local_values or ())
-                comprehension_values[generator.target.id] = value
-                include_value = True
-                for condition in generator.ifs:
-                    condition_value = evaluate(condition, comprehension_values)
-                    if not isinstance(condition_value, bool):
-                        raise TypeError(
-                            "List comprehension conditions must evaluate to booleans."
-                        )
-                    if not condition_value:
-                        include_value = False
-                        break
-                if include_value:
-                    result.append(evaluate(node.elt, comprehension_values))
-            return result
-        if isinstance(node, ast.Attribute):
-            if (
-                isinstance(node.value, ast.Attribute)
-                and node.value.attr == _OPTIONAL_MARKER
-            ):
-                base = evaluate(node.value.value, local_values)
-                if base is None:
-                    return None
-                return _read_attribute(base, node.attr)
-            return _read_attribute(
-                evaluate(node.value, local_values), node.attr
-            )
-        if isinstance(node, ast.Subscript):
-            if (
-                isinstance(node.value, ast.Attribute)
-                and node.value.attr == _OPTIONAL_MARKER
-            ):
-                source = evaluate(node.value.value, local_values)
-                if source is None:
-                    return None
-            else:
-                source = evaluate(node.value, local_values)
-            if isinstance(node.slice, ast.Slice):
-                start = (
-                    evaluate(node.slice.lower, local_values)
-                    if node.slice.lower is not None else None
-                )
-                stop = (
-                    evaluate(node.slice.upper, local_values)
-                    if node.slice.upper is not None else None
-                )
-                step = (
-                    evaluate(node.slice.step, local_values)
-                    if node.slice.step is not None else None
-                )
-                return _read_slice(source, start, stop, step)
-            return _read_index(source, evaluate(node.slice, local_values))
-        if isinstance(node, ast.Lambda):
-            parameters = tuple(
-                argument.arg for argument in node.args.args
-            )
-            closure = dict(local_values or ())
-
-            def invoke(*arguments: Any) -> Any:
-                values = dict(closure)
-                values.update(zip(parameters, arguments))
-                return evaluate(node.body, values)
-
-            return LambdaValue(parameters, invoke)
-        if isinstance(node, ast.Call):
-            if (
-                isinstance(node.func, ast.Attribute)
-                and node.func.attr == _OPTIONAL_MARKER
-            ):
-                function_value = evaluate(node.func.value, local_values)
-                if function_value is None:
-                    return None
-                arguments, keyword_arguments = _call_arguments(
-                    node, lambda item: evaluate(item, local_values)
-                )
-                if keyword_arguments:
+def _evaluate_node(
+    node: ast.expr,
+    runtime: Runtime,
+    local_values: dict[str, Any] | None,
+) -> Any:
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, (str, int, float, bool, type(None))):
+            return node.value
+        raise SyntaxError("Unsupported literal in expression.")
+    if isinstance(node, ast.Name):
+        if local_values is not None and node.id in local_values:
+            return local_values[node.id]
+        variable = runtime.get_var(node.id)
+        if variable is None:
+            raise ValueError(f"Variable '{node.id}' is not defined.")
+        return variable["value"]
+    if isinstance(node, ast.List):
+        return _sequence_items(node.elts, runtime, local_values)
+    if isinstance(node, ast.Tuple):
+        return tuple(_sequence_items(node.elts, runtime, local_values))
+    if isinstance(node, ast.Set):
+        return set(_sequence_items(node.elts, runtime, local_values))
+    if isinstance(node, ast.Dict):
+        result: dict[Any, Any] = {}
+        for key, value in zip(node.keys, node.values):
+            if key is None:
+                expanded = _evaluate_node(value, runtime, local_values)
+                if not isinstance(expanded, dict):
                     raise TypeError(
-                        "Optional calls do not accept named arguments."
+                        "Dictionary unpacking requires a dictionary."
                     )
-                if not callable(function_value):
-                    raise TypeError("Optional call target is not callable.")
-                return function_value(*arguments)
-            if (
-                isinstance(node.func, ast.Attribute)
-                and isinstance(node.func.value, ast.Attribute)
-                and node.func.value.attr == _OPTIONAL_MARKER
+                result.update(expanded)
+            else:
+                result[_evaluate_node(key, runtime, local_values)] = _evaluate_node(
+                    value, runtime, local_values
+                )
+        return result
+    if isinstance(node, ast.JoinedStr):
+        return "".join(
+            str(_evaluate_node(value, runtime, local_values))
+            for value in node.values
+        )
+    if isinstance(node, ast.FormattedValue):
+        value = _evaluate_node(node.value, runtime, local_values)
+        if node.conversion == ord("s"):
+            value = str(value)
+        elif node.conversion == ord("r"):
+            value = repr(value)
+        elif node.conversion == ord("a"):
+            value = ascii(value)
+        elif node.conversion != -1:
+            raise SyntaxError("Unsupported conversion in f-string.")
+        format_spec = (
+            _evaluate_node(node.format_spec, runtime, local_values)
+            if node.format_spec is not None else ""
+        )
+        return format(value, format_spec)
+    if isinstance(node, ast.ListComp):
+        generator = node.generators[0]
+        iterable = _evaluate_node(generator.iter, runtime, local_values)
+        result = []
+        for value in iterable:
+            comprehension_values = dict(local_values or ())
+            comprehension_values[generator.target.id] = value
+            include_value = True
+            for condition in generator.ifs:
+                condition_value = _evaluate_node(
+                    condition, runtime, comprehension_values
+                )
+                if not isinstance(condition_value, bool):
+                    raise TypeError(
+                        "List comprehension conditions must evaluate to booleans."
+                    )
+                if not condition_value:
+                    include_value = False
+                    break
+            if include_value:
+                result.append(
+                    _evaluate_node(node.elt, runtime, comprehension_values)
+                )
+        return result
+    if isinstance(node, ast.Attribute):
+        if (
+            isinstance(node.value, ast.Attribute)
+            and node.value.attr == _OPTIONAL_MARKER
+        ):
+            base = _evaluate_node(node.value.value, runtime, local_values)
+            if base is None:
+                return None
+            return _read_attribute(base, node.attr)
+        return _read_attribute(
+            _evaluate_node(node.value, runtime, local_values), node.attr
+        )
+    if isinstance(node, ast.Subscript):
+        if (
+            isinstance(node.value, ast.Attribute)
+            and node.value.attr == _OPTIONAL_MARKER
+        ):
+            source = _evaluate_node(node.value.value, runtime, local_values)
+            if source is None:
+                return None
+        else:
+            source = _evaluate_node(node.value, runtime, local_values)
+        if isinstance(node.slice, ast.Slice):
+            start = (
+                _evaluate_node(node.slice.lower, runtime, local_values)
+                if node.slice.lower is not None else None
+            )
+            stop = (
+                _evaluate_node(node.slice.upper, runtime, local_values)
+                if node.slice.upper is not None else None
+            )
+            step = (
+                _evaluate_node(node.slice.step, runtime, local_values)
+                if node.slice.step is not None else None
+            )
+            return _read_slice(source, start, stop, step)
+        return _read_index(
+            source, _evaluate_node(node.slice, runtime, local_values)
+        )
+    if isinstance(node, ast.Lambda):
+        parameters = tuple(argument.arg for argument in node.args.args)
+        closure = dict(local_values or ())
+
+        def invoke(*arguments: Any) -> Any:
+            values = dict(closure)
+            values.update(zip(parameters, arguments))
+            return _evaluate_node(node.body, runtime, values)
+
+        return LambdaValue(parameters, invoke)
+    if isinstance(node, ast.Call):
+        if (
+            isinstance(node.func, ast.Attribute)
+            and node.func.attr == _OPTIONAL_MARKER
+        ):
+            function_value = _evaluate_node(
+                node.func.value, runtime, local_values
+            )
+            if function_value is None:
+                return None
+            arguments, keyword_arguments = _call_arguments(
+                node, runtime, local_values
+            )
+            if keyword_arguments:
+                raise TypeError(
+                    "Optional calls do not accept named arguments."
+                )
+            if not callable(function_value):
+                raise TypeError("Optional call target is not callable.")
+            return function_value(*arguments)
+        if (
+            isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Attribute)
+            and node.func.value.attr == _OPTIONAL_MARKER
+        ):
+            receiver = _evaluate_node(
+                node.func.value.value, runtime, local_values
+            )
+            if receiver is None:
+                return None
+            arguments, keyword_arguments = _call_arguments(
+                node, runtime, local_values
+            )
+            method = _method(runtime, receiver, node.func.attr)
+            _validate_mutation(
+                runtime, receiver, node.func.attr, arguments
+            )
+            return method(*arguments, **keyword_arguments)
+        if isinstance(node.func, ast.Lambda):
+            function_value = _evaluate_node(node.func, runtime, local_values)
+            arguments, keyword_arguments = _call_arguments(
+                node, runtime, local_values
+            )
+            if keyword_arguments:
+                raise TypeError(
+                    "Anonymous functions do not accept named arguments."
+                )
+            return function_value(*arguments)
+        if isinstance(node.func, ast.Attribute):
+            dotted = _callable_name(node.func)
+            first = dotted.split(".")[0] if dotted else None
+            if dotted is not None and (
+                first is None or runtime.get_var(first) is None
             ):
-                receiver = evaluate(node.func.value.value, local_values)
-                if receiver is None:
-                    return None
+                name = dotted
+            else:
+                receiver = _evaluate_node(
+                    node.func.value, runtime, local_values
+                )
                 arguments, keyword_arguments = _call_arguments(
-                    node, lambda item: evaluate(item, local_values)
+                    node, runtime, local_values
                 )
                 method = _method(runtime, receiver, node.func.attr)
                 _validate_mutation(
                     runtime, receiver, node.func.attr, arguments
                 )
                 return method(*arguments, **keyword_arguments)
-            if isinstance(node.func, ast.Lambda):
-                function_value = evaluate(node.func, local_values)
-                arguments, keyword_arguments = _call_arguments(
-                    node, lambda item: evaluate(item, local_values)
+        else:
+            name = _callable_name(node.func)
+            assert name is not None
+        if name == "set" and not node.args and not node.keywords:
+            return set()
+        if name == "__yl_coalesce":
+            if (
+                len(node.args) != 2
+                or node.keywords
+            ):
+                raise SyntaxError(
+                    "Null-coalescing requires two operands."
                 )
-                if keyword_arguments:
-                    raise TypeError(
-                        "Anonymous functions do not accept named arguments."
-                    )
-                return function_value(*arguments)
-            if isinstance(node.func, ast.Attribute):
-                dotted = _callable_name(node.func)
-                first = dotted.split(".")[0] if dotted else None
-                if dotted is not None and (
-                    first is None or runtime.get_var(first) is None
-                ):
-                    name = dotted
-                else:
-                    receiver = evaluate(node.func.value, local_values)
-                    arguments, keyword_arguments = _call_arguments(
-                        node, lambda item: evaluate(item, local_values)
-                    )
-                    method = _method(runtime, receiver, node.func.attr)
-                    _validate_mutation(
-                        runtime, receiver, node.func.attr, arguments
-                    )
-                    return method(*arguments, **keyword_arguments)
-            else:
-                name = _callable_name(node.func)
-                assert name is not None
-            if name == "set" and not node.args and not node.keywords:
-                return set()
-            if name == "__yl_coalesce":
-                if (
-                    len(node.args) != 2
-                    or node.keywords
-                ):
-                    raise SyntaxError(
-                        "Null-coalescing requires two operands."
-                    )
-                left_value = evaluate(node.args[0], local_values)
-                if left_value is not None:
-                    return left_value
-                return evaluate(node.args[1], local_values)
-            arguments, keyword_arguments = _call_arguments(
-                node, lambda item: evaluate(item, local_values)
+            left_value = _evaluate_node(node.args[0], runtime, local_values)
+            if left_value is not None:
+                return left_value
+            return _evaluate_node(node.args[1], runtime, local_values)
+        arguments, keyword_arguments = _call_arguments(
+            node, runtime, local_values
+        )
+        if name == "range":
+            if keyword_arguments:
+                raise TypeError("range() does not accept named arguments.")
+            return range(*arguments)
+        if local_values is not None and name in local_values and isinstance(
+            local_values[name], LambdaValue
+        ):
+            if keyword_arguments:
+                raise TypeError(
+                    "Anonymous functions do not accept named arguments."
+                )
+            return local_values[name](*arguments)
+        variable = runtime.get_var(name)
+        if variable is not None and isinstance(
+            variable["value"], LambdaValue
+        ):
+            if keyword_arguments:
+                raise TypeError(
+                    "Anonymous functions do not accept named arguments."
+                )
+            return variable["value"](*arguments)
+        if runtime.resolve_function(name) is None and name in (
+            "map", "filter", "sorted",
+        ):
+            return _expression_collection_builtin(
+                name, arguments, keyword_arguments, runtime
             )
-            if name == "range":
-                if keyword_arguments:
-                    raise TypeError("range() does not accept named arguments.")
-                return range(*arguments)
-            if local_values is not None and name in local_values and isinstance(
-                local_values[name], LambdaValue
-            ):
-                if keyword_arguments:
-                    raise TypeError(
-                        "Anonymous functions do not accept named arguments."
-                    )
-                return local_values[name](*arguments)
-            variable = runtime.get_var(name)
-            if variable is not None and isinstance(
-                variable["value"], LambdaValue
-            ):
-                if keyword_arguments:
-                    raise TypeError(
-                        "Anonymous functions do not accept named arguments."
-                    )
-                return variable["value"](*arguments)
-            if runtime.resolve_function(name) is None and name in (
-                "map", "filter", "sorted",
-            ):
-                return _expression_collection_builtin(
-                    name, arguments, keyword_arguments, runtime
-                )
-            invoker = runtime.function_invoker
-            if invoker is None:
-                from .interpreter import _invoke_function
+        invoker = runtime.function_invoker
+        if invoker is None:
+            from .interpreter import _invoke_function
 
-                invoker = lambda function_name, args, kwargs: _invoke_function(
-                    function_name, args, runtime, kwargs
-                )
-            return invoker(name, arguments, keyword_arguments)
-        if isinstance(node, ast.UnaryOp):
-            value = evaluate(node.operand, local_values)
-            if isinstance(node.op, ast.UAdd) and _number(value):
-                return value
-            if isinstance(node.op, ast.USub) and _number(value):
-                return -value
-            if isinstance(node.op, ast.Not) and isinstance(value, bool):
-                return not value
-            raise TypeError("Unary operators require a number or boolean.")
-        if isinstance(node, ast.BinOp):
-            operation = _OPERATORS.get(type(node.op))
-            left = evaluate(node.left, local_values)
-            right = evaluate(node.right, local_values)
-            if operation is None:
-                raise SyntaxError("Unsupported operator in expression.")
-            if not _number(left) or not _number(right):
-                raise TypeError("Arithmetic operators require numeric operands.")
-            result = operation(left, right)
-            if not _number(result):
-                raise TypeError("Arithmetic result is outside the supported numeric types.")
-            return result
-        if isinstance(node, ast.BoolOp):
-            if isinstance(node.op, ast.And):
-                for item in node.values:
-                    value = evaluate(item, local_values)
-                    if not isinstance(value, bool):
-                        raise TypeError("Boolean operators require boolean operands.")
-                    if not value:
-                        return False
-                return True
-            if isinstance(node.op, ast.Or):
-                for item in node.values:
-                    value = evaluate(item, local_values)
-                    if not isinstance(value, bool):
-                        raise TypeError("Boolean operators require boolean operands.")
-                    if value:
-                        return True
-                return False
-            raise SyntaxError("Unsupported boolean operator in expression.")
-        if isinstance(node, ast.Compare):
-            left = evaluate(node.left, local_values)
-            for operation_node, comparator in zip(node.ops, node.comparators):
-                right = evaluate(comparator, local_values)
-                operation = _COMPARISONS.get(type(operation_node))
+            invoker = lambda function_name, args, kwargs: _invoke_function(
+                function_name, args, runtime, kwargs
+            )
+        return invoker(name, arguments, keyword_arguments)
+    if isinstance(node, ast.UnaryOp):
+        value = _evaluate_node(node.operand, runtime, local_values)
+        if isinstance(node.op, ast.UAdd) and _number(value):
+            return value
+        if isinstance(node.op, ast.USub) and _number(value):
+            return -value
+        if isinstance(node.op, ast.Not) and isinstance(value, bool):
+            return not value
+        raise TypeError("Unary operators require a number or boolean.")
+    if isinstance(node, ast.BinOp):
+        left = _evaluate_node(node.left, runtime, local_values)
+        right = _evaluate_node(node.right, runtime, local_values)
+        if type(left) is int and type(right) is int:
+            operation_type = type(node.op)
+            if operation_type is ast.Add:
+                return left + right
+            if operation_type is ast.Sub:
+                return left - right
+            if operation_type is ast.Mult:
+                return left * right
+            if operation_type is ast.Div:
+                return left / right
+            if operation_type is ast.FloorDiv:
+                return left // right
+            if operation_type is ast.Mod:
+                return left % right
+            if operation_type is ast.Pow:
+                return left ** right
+        operation = _OPERATORS.get(type(node.op))
+        if operation is None:
+            raise SyntaxError("Unsupported operator in expression.")
+        if not _number(left) or not _number(right):
+            raise TypeError("Arithmetic operators require numeric operands.")
+        result = operation(left, right)
+        if not _number(result):
+            raise TypeError("Arithmetic result is outside the supported numeric types.")
+        return result
+    if isinstance(node, ast.BoolOp):
+        if isinstance(node.op, ast.And):
+            for item in node.values:
+                value = _evaluate_node(item, runtime, local_values)
+                if not isinstance(value, bool):
+                    raise TypeError("Boolean operators require boolean operands.")
+                if not value:
+                    return False
+            return True
+        if isinstance(node.op, ast.Or):
+            for item in node.values:
+                value = _evaluate_node(item, runtime, local_values)
+                if not isinstance(value, bool):
+                    raise TypeError("Boolean operators require boolean operands.")
+                if value:
+                    return True
+            return False
+        raise SyntaxError("Unsupported boolean operator in expression.")
+    if isinstance(node, ast.Compare):
+        left = _evaluate_node(node.left, runtime, local_values)
+        for operation_node, comparator in zip(node.ops, node.comparators):
+            right = _evaluate_node(comparator, runtime, local_values)
+            operation_type = type(operation_node)
+            if type(left) is int and type(right) is int:
+                if operation_type is ast.Eq:
+                    matched = left == right
+                elif operation_type is ast.NotEq:
+                    matched = left != right
+                elif operation_type is ast.Lt:
+                    matched = left < right
+                elif operation_type is ast.LtE:
+                    matched = left <= right
+                elif operation_type is ast.Gt:
+                    matched = left > right
+                elif operation_type is ast.GtE:
+                    matched = left >= right
+                else:
+                    raise SyntaxError("Unsupported comparison in expression.")
+            else:
+                operation = _COMPARISONS.get(operation_type)
                 if operation is None:
                     raise SyntaxError("Unsupported comparison in expression.")
-                if not operation(left, right):
-                    return False
-                left = right
-            return True
-        raise SyntaxError("Unsupported value in expression.")
+                matched = operation(left, right)
+            if not matched:
+                return False
+            left = right
+        return True
+    raise SyntaxError("Unsupported value in expression.")
 
-    return evaluate(expression)
+
+def evaluate_expression(source: str, runtime: Runtime) -> Any:
+    return _evaluate_node(parse_expression(source), runtime, None)

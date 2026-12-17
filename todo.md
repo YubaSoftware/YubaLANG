@@ -1,9 +1,10 @@
 # YubaLANG 1.5 checklist
 
-Status: **planned.** This checklist is the canonical record of YubaLANG 1.5
+Status: **in progress.** This checklist is the canonical record of YubaLANG 1.5
 work. Checked items are delivered and validated; unchecked items are planned or
-explicitly deferred. Keep YubaLANG runtime responsibilities separate from
-YubaPKG package resolution and installation.
+explicitly deferred. Milestone 0 and Milestone 1 are complete; bytecode work is
+next. Keep YubaLANG runtime responsibilities separate from YubaPKG package
+resolution and installation.
 
 The narrative roadmap, sequencing, targets, and exit criteria are in
 [docs/roadmap/1.5.md](docs/roadmap/1.5.md). The completed 1.4 checklist is
@@ -66,25 +67,25 @@ lands before bytecode work and remains the reference path afterward.
 - [x] Cache tokenized command lines and normalized expression trees so repeated
   loop and function bodies reuse parsing work; every cache is keyed by the source
   text, so edits invalidate automatically and no tree is mutated after parsing.
-- [ ] Replace linear command-dispatch chains with table or dictionary dispatch
+- [x] Replace linear command-dispatch chains with table or dictionary dispatch
   and remove repeated prefix comparisons.
-- [ ] Reduce per-call allocations for frames, argument dictionaries, scope
+- [x] Reduce per-call allocations for frames, argument dictionaries, scope
   objects, and temporary tuples.
-- [ ] Intern names and precompute local slots where possible while preserving
+- [x] Intern names and precompute local slots where possible while preserving
   closures, dynamic globals, and module scope behavior.
-- [ ] Add fast paths for common typed cases in assignment, comparison,
+- [x] Add fast paths for common typed cases in assignment, comparison,
   arithmetic, and collection mutation, keeping the general path authoritative.
-- [ ] Reduce import and module-loading overhead, including repeated manifest and
+- [x] Reduce import and module-loading overhead, including repeated manifest and
   lockfile reads.
-- [ ] Defer optional tool imports and other work needed only by the REPL, LSP,
+- [x] Defer optional tool imports and other work needed only by the REPL, LSP,
   debugger, or test runner to improve startup.
-- [ ] Profile standard-library wrappers and remove avoidable conversions and
+- [x] Profile standard-library wrappers and remove avoidable conversions and
   copies.
-- [ ] Add semantic-equivalence and diagnostic-location regression tests for every
+- [x] Add semantic-equivalence and diagnostic-location regression tests for every
   optimization.
-- [ ] Publish an interpreter-speed report against the baseline and record any
+- [x] Publish an interpreter-speed report against the baseline and record any
   renegotiated targets.
-- [ ] Write a short profiling guide that explains how to find the next
+- [x] Write a short profiling guide that explains how to find the next
   bottleneck without requiring Python expertise.
 
 **Exit criteria**

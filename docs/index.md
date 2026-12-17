@@ -7,7 +7,9 @@ specification; consult the [1.3 to 1.4 migration notes](releases/1.4-migration.m
 when updating code from 1.3. YubaLANG 1.4 is complete. The active 1.5 checklist
 is [todo.md](../todo.md), the 1.5 narrative plan is the
 [1.5 roadmap](roadmap/1.5.md), and the following releases are in the
-[1.6+ roadmap](roadmap/1.6.md).
+[1.6+ roadmap](roadmap/1.6.md). Milestone 1 interpreter-speed work is complete;
+see the [1.5 interpreter-speed report](tools/performance.md#15-interpreter-speed-report)
+and [profiling guide](tools/profiling.md).
 
 Supporting documents are grouped into `guides/`, `features/`, `projects/`,
 `tools/`, `setup/`, and `releases/`. The versioned language reference and
@@ -50,7 +52,8 @@ master reference remain at the top level.
 - [Building custom binaries](setup/building-custom-binaries.md): native
   PyInstaller builds for platforms and architectures outside the official
   release matrix, including Tier 1 and Tier 2 emulated architecture CI.
-- [Runtime performance](tools/performance.md): benchmarks and measurement details.
+- [Runtime performance](tools/performance.md): benchmarks, 1.5 interpreter-speed report, and measurement details.
+- [Profiling guide](tools/profiling.md): finding the next bottleneck with the benchmark harness and Python's built-in profiler.
 
 ## Interoperability and version history
 

@@ -1,6 +1,7 @@
 """Parsing and shared representations for YubaLANG type annotations."""
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 import re
 
 
@@ -115,6 +116,7 @@ class _Parser:
         return result
 
 
+@lru_cache(maxsize=1024)
 def parse_type(source: str) -> TypeSpec:
     return _Parser(source).parse()
 

@@ -8,22 +8,9 @@ expression syntax.
 
 from __future__ import annotations
 
-import decimal as _decimal
-import fnmatch
-import glob as _glob
-import io
 import os
-import re
-import shutil
-import sqlite3
-import stat
-import statistics as _statistics
 import sys
-import tempfile as _tempfile
-import threading
 import time
-import uuid as _uuid
-import zipfile
 from pathlib import Path
 from typing import Any, Callable
 
@@ -80,10 +67,23 @@ def _register(runtime: Any, resource: Any) -> None:
 _MAX_REGEX_PATTERN = 4096
 _MAX_REGEX_TEXT = 8_388_608
 _MAX_REGEX_MATCHES = 100_000
-_NESTED_QUANTIFIER = re.compile(r"\((?:[^()]|\([^()]*\))*[+*][^()]*\)[+*{]")
+_NESTED_QUANTIFIER = None
+
+
+def _nested_quantifier_pattern():
+    global _NESTED_QUANTIFIER
+    if _NESTED_QUANTIFIER is None:
+        import re
+
+        _NESTED_QUANTIFIER = re.compile(
+            r"\((?:[^()]|\([^()]*\))*[+*][^()]*\)[+*{]"
+        )
+    return _NESTED_QUANTIFIER
 
 
 def _regex_flags(value: str) -> int:
+    import re
+
     flags = 0
     for character in _string(value, "Flags"):
         if character == "i":
@@ -109,7 +109,9 @@ def _regex_compile(
     pattern: str,
     flags: str = "",
     allow_unsafe: bool = False,
-) -> re.Pattern[str]:
+):
+    import re
+
     text = _string(pattern, "Pattern")
     if len(text) > _MAX_REGEX_PATTERN:
         raise StdLibError(
@@ -117,7 +119,10 @@ def _regex_compile(
             f"Regex pattern exceeds the {_MAX_REGEX_PATTERN}-character limit.",
             "regex-error",
         )
-    if not _boolean(allow_unsafe, "allow_unsafe") and _NESTED_QUANTIFIER.search(text):
+    if (
+        not _boolean(allow_unsafe, "allow_unsafe")
+        and _nested_quantifier_pattern().search(text)
+    ):
         raise StdLibError(
             "regex",
             "Regex pattern contains a nested quantifier that may backtrack "
@@ -134,7 +139,7 @@ def _regex_compile(
         ) from error
 
 
-def _regex_pattern(value: Any, flags: str, allow_unsafe: bool) -> re.Pattern[str]:
+def _regex_pattern(value: Any, flags: str, allow_unsafe: bool):
     if isinstance(value, dict):
         source = value.get("pattern")
         stored_flags = value.get("flags", "")
@@ -155,7 +160,7 @@ def _regex_text(value: Any) -> str:
     return text
 
 
-def _match_result(match: re.Match[str]) -> dict[str, Any]:
+def _match_result(match: Any) -> dict[str, Any]:
     return {
         "match": match.group(0),
         "groups": list(match.groups()),
@@ -287,6 +292,8 @@ def regex_functions() -> dict[str, Callable[..., Any]]:
         return {"text": result, "count": replacements}
 
     def escape(text: str) -> str:
+        import re
+
         return re.escape(_string(text, "Text"))
 
     def group_count(pattern: Any, flags: str = "", allow_unsafe: bool = False) -> int:
@@ -313,6 +320,9 @@ def regex_functions() -> dict[str, Callable[..., Any]]:
 
 
 def glob_functions() -> dict[str, Callable[..., Any]]:
+    import fnmatch
+    import glob as _glob
+
     def match(path: str, pattern: str) -> bool:
         return fnmatch.fnmatchcase(
             _string(path, "Path"), _string(pattern, "Pattern")
@@ -372,6 +382,8 @@ class _TempResource:
         self.closed = True
         try:
             if self.directory:
+                import shutil
+
                 shutil.rmtree(self.path, ignore_errors=True)
             else:
                 self.path.unlink(missing_ok=True)
@@ -380,6 +392,9 @@ class _TempResource:
 
 
 def tempfile_functions(runtime: Any = None) -> dict[str, Callable[..., Any]]:
+    import shutil
+    import tempfile as _tempfile
+
     tracked: dict[str, _TempResource] = {}
 
     def create_file(
@@ -480,6 +495,7 @@ _MAX_ARCHIVE_ENTRY = 67_108_864
 
 
 def _safe_archive_name(name: str) -> str:
+    import re
     text = _string(name, "Archive member name").replace("\\", "/")
     if not text or text.endswith("/"):
         raise StdLibError(
@@ -517,6 +533,9 @@ def _safe_extract_path(root: Path, name: str) -> Path:
 
 class _ArchiveWriter:
     def __init__(self, target: Path, overwrite: bool) -> None:
+        import tempfile as _tempfile
+        import zipfile
+
         self.target = target
         self.overwrite = overwrite
         self.closed = False
@@ -555,6 +574,8 @@ class _ArchiveWriter:
 
 
 def archive_functions(runtime: Any = None) -> dict[str, Callable[..., Any]]:
+    import zipfile
+
     writers: dict[int, _ArchiveWriter] = {}
     counter = [0]
 
@@ -718,6 +739,8 @@ def archive_functions(runtime: Any = None) -> dict[str, Callable[..., Any]]:
                     target.mkdir(parents=True, exist_ok=True)
                     continue
                 mode = entry.external_attr >> 16
+                import stat
+
                 if stat.S_ISLNK(mode):
                     raise StdLibError(
                         "archive",
@@ -843,6 +866,8 @@ def _sql_text(sql: Any) -> str:
 
 
 def sqlite_functions(runtime: Any = None) -> dict[str, Callable[..., Any]]:
+    import sqlite3
+
     handles: dict[int, _SQLiteHandle] = {}
     counter = [0]
 
@@ -993,6 +1018,8 @@ def sqlite_functions(runtime: Any = None) -> dict[str, Callable[..., Any]]:
 
 
 def uuid_functions() -> dict[str, Callable[..., Any]]:
+    import uuid as _uuid
+
     namespaces = {
         "dns": _uuid.NAMESPACE_DNS,
         "url": _uuid.NAMESPACE_URL,
@@ -1069,18 +1096,20 @@ def uuid_functions() -> dict[str, Callable[..., Any]]:
 
 
 _DECIMAL_ROUNDING = {
-    "half_even": _decimal.ROUND_HALF_EVEN,
-    "half_up": _decimal.ROUND_HALF_UP,
-    "half_down": _decimal.ROUND_HALF_DOWN,
-    "up": _decimal.ROUND_UP,
-    "down": _decimal.ROUND_DOWN,
-    "ceiling": _decimal.ROUND_CEILING,
-    "floor": _decimal.ROUND_FLOOR,
-    "05up": _decimal.ROUND_05UP,
+    "half_even": "ROUND_HALF_EVEN",
+    "half_up": "ROUND_HALF_UP",
+    "half_down": "ROUND_HALF_DOWN",
+    "up": "ROUND_UP",
+    "down": "ROUND_DOWN",
+    "ceiling": "ROUND_CEILING",
+    "floor": "ROUND_FLOOR",
+    "05up": "ROUND_05UP",
 }
 
 
 def _decimal_value(value: Any, label: str = "Value") -> _decimal.Decimal:
+    import decimal as _decimal
+
     if isinstance(value, bool):
         raise TypeError(f"{label} must be a decimal string, integer, or float.")
     if isinstance(value, _decimal.Decimal):
@@ -1116,10 +1145,12 @@ def _decimal_operation(
     rounding: str,
     *values: Any,
 ) -> str:
+    import decimal as _decimal
+
     try:
         with _decimal.localcontext() as context:
             context.prec = precision
-            context.rounding = _DECIMAL_ROUNDING[rounding]
+            context.rounding = getattr(_decimal, _DECIMAL_ROUNDING[rounding])
             result = function(*values)
     except (_decimal.InvalidOperation, _decimal.DivisionByZero, _decimal.Overflow) as error:
         raise ValueError(f"Decimal operation failed: {error}") from error
@@ -1127,6 +1158,8 @@ def _decimal_operation(
 
 
 def decimal_functions() -> dict[str, Callable[..., Any]]:
+    import decimal as _decimal
+
     def parse(text: Any) -> str:
         return str(_decimal_value(text))
 
@@ -1207,7 +1240,7 @@ def decimal_functions() -> dict[str, Callable[..., Any]]:
         name = _decimal_rounding(rounding)
         try:
             with _decimal.localcontext() as context:
-                context.rounding = _DECIMAL_ROUNDING[name]
+                context.rounding = getattr(_decimal, _DECIMAL_ROUNDING[name])
                 result = _decimal_value(value).quantize(
                     _decimal.Decimal(1).scaleb(-count)
                 )
@@ -1222,7 +1255,7 @@ def decimal_functions() -> dict[str, Callable[..., Any]]:
         name = _decimal_rounding(rounding)
         try:
             with _decimal.localcontext() as context:
-                context.rounding = _DECIMAL_ROUNDING[name]
+                context.rounding = getattr(_decimal, _DECIMAL_ROUNDING[name])
                 return int(_decimal_value(value).to_integral_value())
         except _decimal.InvalidOperation as error:
             raise ValueError(f"Decimal conversion failed: {error}") from error
@@ -1277,6 +1310,8 @@ def decimal_functions() -> dict[str, Callable[..., Any]]:
 
 
 def statistics_functions() -> dict[str, Callable[..., Any]]:
+    import statistics as _statistics
+
     def values(source: Any, label: str = "Values") -> list[float]:
         if not isinstance(source, (list, tuple)):
             raise TypeError(f"{label} must be a list or tuple.")
@@ -1418,6 +1453,8 @@ class _LogFile:
 
 
 def logging_functions(runtime: Any = None) -> dict[str, Callable[..., Any]]:
+    import threading
+
     state: dict[str, Any] = {
         "level": "info",
         "destination": "stderr",
@@ -1565,9 +1602,6 @@ _BACKGROUND_NAMES = {
     "bright_green": 102, "bright_yellow": 103, "bright_blue": 104,
     "bright_magenta": 105, "bright_cyan": 106, "bright_white": 107,
 }
-_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-
-
 def _terminal_stream(name: str) -> Any:
     target = _string(name, "Stream").lower()
     if target == "stdout":
@@ -1580,6 +1614,11 @@ def _terminal_stream(name: str) -> Any:
 
 
 def terminal_functions() -> dict[str, Callable[..., Any]]:
+    import re
+    import shutil
+
+    ansi = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
     def is_tty(stream: str = "stdout") -> bool:
         return bool(_terminal_stream(stream).isatty())
 
@@ -1630,7 +1669,7 @@ def terminal_functions() -> dict[str, Callable[..., Any]]:
         return f"\x1b[{';'.join(codes)}m{value}\x1b[0m"
 
     def strip_ansi(text: str) -> str:
-        return _ANSI.sub("", _string(text, "Text"))
+        return ansi.sub("", _string(text, "Text"))
 
     def reset() -> str:
         return "\x1b[0m"
@@ -1666,6 +1705,8 @@ def terminal_functions() -> dict[str, Callable[..., Any]]:
 
 
 def env_functions(program_args: list[str]) -> dict[str, Callable[..., Any]]:
+    import tempfile as _tempfile
+
     def _name(value: Any) -> str:
         name = _string(value, "Environment variable name")
         if not name or "=" in name or "\x00" in name:
@@ -1777,7 +1818,7 @@ def io_functions() -> dict[str, Callable[..., Any]]:
         elif isinstance(value, (bytes, bytearray)):
             if binary_stream is None:
                 raise ValueError("This stream does not expose a binary buffer.")
-            binary_stream.write(bytes(value))
+            binary_stream.write(value)
             if suffix:
                 binary_stream.write(suffix.encode("utf-8"))
             target = binary_stream

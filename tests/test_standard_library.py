@@ -217,6 +217,69 @@ class StandardLibraryTests(unittest.TestCase):
             )
             self.assertEqual(binary_target.read_bytes(), b"payload")
 
+    def test_bytearray_wrappers_do_not_require_extra_conversions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "payload.bin"
+            runtime = self.execute(
+                f"""
+                import std.fs as fs
+                import std.encoding as encoding
+                import std.hash as hash
+                define var payload: bytearray = "abc"
+                define var decoded: string = ""
+                define var encoded: string = ""
+                define var digest: string = ""
+                define var round_trip: bytes = "x"
+                func call encoding.utf8_decode payload -> decoded
+                func call encoding.base64_encode payload -> encoded
+                func call encoding.base64_decode encoded -> round_trip
+                func call hash.sha256 payload -> digest
+                func call fs.write_bytes {json.dumps(str(target))} payload
+                func call fs.atomic_write_bytes {json.dumps(str(target))} payload
+                func call fs.read_bytes {json.dumps(str(target))} -> round_trip
+                """
+            )
+            self.assertEqual(runtime.require_var("decoded")["value"], "abc")
+            self.assertEqual(runtime.require_var("encoded")["value"], "YWJj")
+            self.assertEqual(runtime.require_var("round_trip")["value"], b"abc")
+            self.assertEqual(
+                runtime.require_var("digest")["value"],
+                hashlib.sha256(b"abc").hexdigest(),
+            )
+            self.assertEqual(target.read_bytes(), b"abc")
+
+    def test_io_write_accepts_bytearray_without_copying_semantics(self):
+        from lang.standard_library import standard_module_functions
+
+        written = []
+
+        class BinaryStream:
+            def write(self, value):
+                written.append(bytes(value))
+                return len(value)
+
+            def flush(self):
+                pass
+
+        class TextStream:
+            buffer = BinaryStream()
+
+            def write(self, value):
+                raise AssertionError("binary values must use the binary stream")
+
+            def flush(self):
+                pass
+
+        import random
+        import time
+
+        functions = standard_module_functions(
+            "std.io", time.time, random.Random(0), []
+        )
+        with patch("lang.stdlib_extra.sys.stdout", new=TextStream()):
+            functions["write"](bytearray(b"payload"), stream="stdout")
+        self.assertEqual(written, [b"payload"])
+
     def test_process_arguments_environment_and_bounded_subprocess_output(self):
         runtime = Runtime(program_args=["first", "second"])
         with patch.dict("os.environ", {"YUBALANG_TEST_VALUE": "present"}):

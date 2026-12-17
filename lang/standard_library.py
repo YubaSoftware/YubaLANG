@@ -1,27 +1,13 @@
 """Bundled standard-library modules exposed through the language importer."""
 
-import base64
-import binascii
 import collections as _collections
-import csv
-import datetime as datetime_module
-import glob as _glob
 import hashlib
 import io
-import json
 import math
 import os
 import random
-import re
-import shutil
-import subprocess
 import sys as _sys
-import tempfile
-import threading
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
@@ -207,10 +193,13 @@ def _path_functions() -> dict[str, Callable[..., Any]]:
 
 
 def _filesystem_functions() -> dict[str, Callable[..., Any]]:
+    import glob as _glob
+    import tempfile
+
     def read_text(path: str) -> str:
         return Path(_string(path, "Path")).read_text(encoding="utf-8")
 
-    def write_data(target: Path, data: bytes, overwrite: bool) -> None:
+    def write_data(target: Path, data: bytes | bytearray, overwrite: bool) -> None:
         if not isinstance(overwrite, bool):
             raise TypeError("overwrite must be a boolean.")
         if not overwrite:
@@ -260,7 +249,7 @@ def _filesystem_functions() -> dict[str, Callable[..., Any]]:
             raise TypeError("Contents must be bytes or bytearray.")
         return write_data(
             Path(_string(path, "Path")),
-            bytes(contents),
+            contents,
             overwrite,
         )
 
@@ -297,7 +286,7 @@ def _filesystem_functions() -> dict[str, Callable[..., Any]]:
     def atomic_write_bytes(path: str, contents: bytes | bytearray) -> None:
         if not isinstance(contents, (bytes, bytearray)):
             raise TypeError("Contents must be bytes or bytearray.")
-        return write_data(Path(_string(path, "Path")), bytes(contents), True)
+        return write_data(Path(_string(path, "Path")), contents, True)
 
     def replace(source: str, destination: str) -> None:
         os.replace(_string(source, "Source path"), _string(destination, "Destination path"))
@@ -354,6 +343,8 @@ def _filesystem_functions() -> dict[str, Callable[..., Any]]:
 
 
 def _time_functions(clock: Callable[[], float]) -> dict[str, Callable[..., Any]]:
+    import datetime as datetime_module
+
     def now() -> float:
         return clock()
 
@@ -502,6 +493,8 @@ def _math_functions() -> dict[str, Callable[..., Any]]:
 
 
 def _json_functions() -> dict[str, Callable[..., Any]]:
+    import json
+
     def reject_constant(value: str) -> None:
         raise ValueError(f"Invalid JSON numeric constant '{value}'.")
 
@@ -547,18 +540,21 @@ def _json_functions() -> dict[str, Callable[..., Any]]:
 
 
 def _encoding_functions() -> dict[str, Callable[..., Any]]:
+    import base64
+    import binascii
+
     def utf8_encode(value: str) -> bytes:
         return _string(value, "Text").encode("utf-8")
 
     def utf8_decode(value: bytes | bytearray) -> str:
         if not isinstance(value, (bytes, bytearray)):
             raise TypeError("UTF-8 input must be bytes or bytearray.")
-        return bytes(value).decode("utf-8", errors="strict")
+        return value.decode("utf-8", errors="strict")
 
     def base64_encode(value: bytes | bytearray) -> str:
         if not isinstance(value, (bytes, bytearray)):
             raise TypeError("Base64 input must be bytes or bytearray.")
-        return base64.b64encode(bytes(value)).decode("ascii")
+        return base64.b64encode(value).decode("ascii")
 
     def base64_decode(value: str) -> bytes:
         try:
@@ -576,7 +572,15 @@ def _encoding_functions() -> dict[str, Callable[..., Any]]:
     }
 
 
+def _raw_base64_functions() -> dict[str, Callable[..., Any]]:
+    import base64
+
+    return {"encode": base64.b64encode, "decode": base64.b64decode}
+
+
 def _csv_functions() -> dict[str, Callable[..., Any]]:
+    import csv
+
     def loads(value: str, delimiter: str = ",") -> list[list[str]]:
         text = _string(value, "CSV input")
         separator = _string(delimiter, "Delimiter")
@@ -611,6 +615,8 @@ def _csv_functions() -> dict[str, Callable[..., Any]]:
 
 
 def _url_functions() -> dict[str, Callable[..., Any]]:
+    import urllib.parse
+
     def parse(value: str) -> dict[str, Any]:
         parsed = urllib.parse.urlsplit(_string(value, "URL"))
         try:
@@ -692,9 +698,9 @@ def _url_functions() -> dict[str, Callable[..., Any]]:
 def _hash_functions() -> dict[str, Callable[..., Any]]:
     def sha256(value: str | bytes | bytearray) -> str:
         if isinstance(value, str):
-            data = value.encode("utf-8")
+            data: str | bytes | bytearray = value.encode("utf-8")
         elif isinstance(value, (bytes, bytearray)):
-            data = bytes(value)
+            data = value
         else:
             raise TypeError("Hash input must be a string, bytes, or bytearray.")
         return hashlib.sha256(data).hexdigest()
@@ -732,6 +738,8 @@ def _collections_functions() -> dict[str, Callable[..., Any]]:
 
 
 def _datetime_functions() -> dict[str, Callable[..., Any]]:
+    import datetime as datetime_module
+
     def now() -> float:
         return time.time()
 
@@ -775,25 +783,25 @@ def _pathlib_functions() -> dict[str, Callable[..., Any]]:
     path = _path_functions()
 
     def exists(path_value: str) -> bool:
-        return fs["exists"](_string(path_value, "Path"))
+        return fs["exists"](path_value)
 
     def is_file(path_value: str) -> bool:
-        return fs["is_file"](_string(path_value, "Path"))
+        return fs["is_file"](path_value)
 
     def is_dir(path_value: str) -> bool:
         return Path(_string(path_value, "Path")).is_dir()
 
     def mkdir(path_value: str, parents: bool = False, exist_ok: bool = False) -> None:
-        return fs["mkdir"](_string(path_value, "Path"), parents, exist_ok)
+        return fs["mkdir"](path_value, parents, exist_ok)
 
     def listdir(path_value: str) -> list[str]:
-        return fs["list_dir"](_string(path_value, "Path"))
+        return fs["list_dir"](path_value)
 
     def basename(path_value: str) -> str:
-        return path["basename"](_string(path_value, "Path"))
+        return path["basename"](path_value)
 
     def extension(path_value: str) -> str:
-        return path["extension"](_string(path_value, "Path"))
+        return path["extension"](path_value)
 
     return {
         "exists": exists,
@@ -807,6 +815,8 @@ def _pathlib_functions() -> dict[str, Callable[..., Any]]:
 
 
 def _re_functions() -> dict[str, Callable[..., Any]]:
+    import re
+
     def search(pattern: str, text: str) -> dict[str, Any] | None:
         match = re.search(_string(pattern, "Pattern"), _string(text, "Text"))
         if match is None:
@@ -835,6 +845,9 @@ def _re_functions() -> dict[str, Callable[..., Any]]:
 def _process_functions(
     program_args: list[str], runtime: Any = None
 ) -> dict[str, Callable[..., Any]]:
+    import subprocess
+    import threading
+
     def args() -> list[str]:
         return list(program_args)
 
@@ -959,58 +972,61 @@ def _process_functions(
     return {"args": args, "env": env, "exit": exit_process, "run": run}
 
 
-class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def __init__(self) -> None:
-        super().__init__()
-        self.redirect_count = 0
-
-    def redirect_request(
-        self,
-        request: urllib.request.Request,
-        response: Any,
-        code: int,
-        message: str,
-        headers: Any,
-        new_url: str,
-    ) -> urllib.request.Request | None:
-        if self.redirect_count >= 5:
-            raise urllib.error.HTTPError(
-                request.full_url, code, "Redirect limit exceeded", headers, response
-            )
-        old = urllib.parse.urlsplit(request.full_url)
-        new = urllib.parse.urlsplit(urllib.parse.urljoin(request.full_url, new_url))
-        if (
-            new.scheme not in ("http", "https")
-            or not new.hostname
-            or new.username is not None
-            or new.password is not None
-        ):
-            raise ValueError(
-                "HTTP redirects must target an HTTP(S) URL without user info."
-            )
-        if old.scheme == "https" and new.scheme != "https":
-            raise ValueError("HTTPS redirects may not downgrade to HTTP.")
-        redirected = super().redirect_request(
-            request, response, code, message, headers, new.geturl()
-        )
-        if redirected is None:
-            return None
-        self.redirect_count += 1
-        old_origin = (old.scheme, old.hostname, old.port)
-        new_origin = (new.scheme, new.hostname, new.port)
-        if old_origin != new_origin:
-            for collection in (redirected.headers, redirected.unredirected_hdrs):
-                for header in list(collection):
-                    if header.casefold() in {
-                        "authorization",
-                        "cookie",
-                        "proxy-authorization",
-                    }:
-                        redirected.remove_header(header)
-        return redirected
-
-
 def _http_functions(runtime: Any = None) -> dict[str, Callable[..., Any]]:
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+        def __init__(self) -> None:
+            super().__init__()
+            self.redirect_count = 0
+
+        def redirect_request(
+            self,
+            request,
+            response,
+            code,
+            message,
+            headers,
+            new_url,
+        ):
+            if self.redirect_count >= 5:
+                raise urllib.error.HTTPError(
+                    request.full_url, code, "Redirect limit exceeded", headers, response
+                )
+            old = urllib.parse.urlsplit(request.full_url)
+            new = urllib.parse.urlsplit(urllib.parse.urljoin(request.full_url, new_url))
+            if (
+                new.scheme not in ("http", "https")
+                or not new.hostname
+                or new.username is not None
+                or new.password is not None
+            ):
+                raise ValueError(
+                    "HTTP redirects must target an HTTP(S) URL without user info."
+                )
+            if old.scheme == "https" and new.scheme != "https":
+                raise ValueError("HTTPS redirects may not downgrade to HTTP.")
+            redirected = super().redirect_request(
+                request, response, code, message, headers, new.geturl()
+            )
+            if redirected is None:
+                return None
+            self.redirect_count += 1
+            old_origin = (old.scheme, old.hostname, old.port)
+            new_origin = (new.scheme, new.hostname, new.port)
+            if old_origin != new_origin:
+                for collection in (redirected.headers, redirected.unredirected_hdrs):
+                    for header in list(collection):
+                        if header.casefold() in {
+                            "authorization",
+                            "cookie",
+                            "proxy-authorization",
+                        }:
+                            redirected.remove_header(header)
+            return redirected
+
     def request(
         url: str,
         method: str = "GET",
@@ -1268,10 +1284,7 @@ def standard_module_functions(
             "mkdir": lambda path, parents=False: os.makedirs(_string(path, "Path"), exist_ok=parents),
         },
         "hashlib": _hash_functions,
-        "base64": lambda: {
-            "encode": base64.b64encode,
-            "decode": base64.b64decode,
-        },
+        "base64": lambda: _raw_base64_functions(),
         "subprocess": lambda: _process_functions(program_args, runtime),
         "csv": _csv_functions,
         "statistics": statistics_functions,

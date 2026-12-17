@@ -101,42 +101,52 @@ def execute_command(
     invoke_function: Callable[[str, list[Any]], Any],
     source_name: str = "<memory>",
 ) -> None:
+    handler = _COMMAND_HANDLERS.get(parts[0])
+    if handler is None:
+        raise SyntaxError(f"Unknown command: {parts[0]}")
+    handler(parts, runtime, invoke_function, source_name)
+
+
+def _command_set(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
     command = parts[0]
+    compound_index = next(
+        (
+            index for index in range(2, len(parts))
+            if parts[index] in _COMPOUND_ASSIGN
+        ),
+        None,
+    )
+    if compound_index is not None:
+        target_source = " ".join(parts[1:compound_index])
+        value_source = " ".join(parts[compound_index + 1:])
+        if (
+            not target_source.isidentifier()
+            or not value_source
+            or compound_index != 2
+        ):
+            raise SyntaxError(
+                "Usage: set <name> <operator>= <value>"
+            )
+        variable = runtime.require_var(target_source)
+        operation = _COMPOUND_ASSIGN[parts[compound_index]]
+        value = evaluate_expression(value_source, runtime)
+        try:
+            result = operation(variable["value"], value)
+        except TypeError as error:
+            raise TypeError(
+                f"Operator '{parts[compound_index]}' cannot be applied "
+                f"to '{variable['type']}' and "
+                f"'{Runtime.type_name(value)}'."
+            ) from error
+        _assign(runtime, target_source, result)
+        return
 
-    if command == "set":
-        compound_index = next(
-            (
-                index for index in range(2, len(parts))
-                if parts[index] in _COMPOUND_ASSIGN
-            ),
-            None,
-        )
-        if compound_index is not None:
-            target_source = " ".join(parts[1:compound_index])
-            value_source = " ".join(parts[compound_index + 1:])
-            if (
-                not target_source.isidentifier()
-                or not value_source
-                or compound_index != 2
-            ):
-                raise SyntaxError(
-                    "Usage: set <name> <operator>= <value>"
-                )
-            variable = runtime.require_var(target_source)
-            operation = _COMPOUND_ASSIGN[parts[compound_index]]
-            value = evaluate_expression(value_source, runtime)
-            try:
-                result = operation(variable["value"], value)
-            except TypeError as error:
-                raise TypeError(
-                    f"Operator '{parts[compound_index]}' cannot be applied "
-                    f"to '{variable['type']}' and "
-                    f"'{Runtime.type_name(value)}'."
-                ) from error
-            _assign(runtime, target_source, result)
-            return
-
-    if command == "set" and "=" in parts[1:]:
+    if "=" in parts[1:]:
         equal_index = parts.index("=", 1)
         target_source = " ".join(parts[1:equal_index])
         value_source = " ".join(parts[equal_index + 1:])
@@ -150,407 +160,608 @@ def execute_command(
         for name, item in unpack_pattern(target, value):
             _assign(runtime, name, item)
         return
+    # A bare `set ...` line is a collection command (e.g. `set add x value`).
+    execute_collection_command(parts, runtime)
 
-    if command == "ffi":
-        execute_ffi(parts, runtime, source_name)
-        return
 
-    if command == "define":
-        if (
-            len(parts) < 5
-            or parts[1] not in ("var", "const")
-            or "=" not in parts[2:]
-        ):
-            raise SyntaxError(
-                "Usage: define var <name>: <type> = <value> "
-                "(or define const for an immutable value)"
-            )
-        is_constant = parts[1] == "const"
-        equal_index = parts.index("=", 2)
-        declaration = " ".join(parts[2:equal_index])
-        if ":" not in declaration:
-            raise SyntaxError("Usage: define var <name>: <type> = <value>")
-        target_source, type_source = declaration.split(":", 1)
-        target_source, type_source = target_source.strip(), type_source.strip()
-        if not target_source or not type_source:
-            raise SyntaxError("Usage: define var <name>: <type> = <value>")
-        if not any(character in target_source for character in "([,"):
-            if not target_source.isidentifier():
-                raise SyntaxError("Variable name must be an identifier.")
-        value_type = format_type(parse_type(type_source))
-        if not runtime.type_is_known(value_type):
-            raise ValueError(f"Unknown type: {value_type}")
-        value_source = " ".join(parts[equal_index + 1:])
-        define = runtime.define_const if is_constant else runtime.define_var
-        if target_source.isidentifier():
-            if value_type in runtime.records:
-                variable = runtime.get_var(value_source)
-                if variable is None or variable["type"] != value_type:
-                    raise TypeError(f"Expected a '{value_type}' record variable.")
-                value = variable["value"]
-            else:
-                value = parse_value(value_source, value_type, runtime)
-            define(target_source, value_type, value)
-            return
-        target = parse_pattern(target_source, "declaration target")
-        names = pattern_names(target)
-        element_types = _destructuring_types(value_type, names)
-        try:
-            value = parse_value(value_source, value_type, runtime)
-        except (TypeError, ValueError) as error:
-            raise TypeError(
-                f"Cannot destructure a value that does not match type "
-                f"'{value_type}'."
-            ) from error
-        pairs = unpack_pattern(target, value)
-        if len(pairs) != len(element_types):
-            raise ValueError("Destructuring declaration type does not match its targets.")
-        for (name, item), item_type in zip(pairs, element_types):
-            define(name, item_type, item)
-        return
+def _command_ffi(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    execute_ffi(parts, runtime, source_name)
 
-    if command == "record":
-        if len(parts) < 3 or parts[1] != "define":
-            if len(parts) >= 2 and parts[1] == "create":
-                _create_record(parts, runtime)
-                return
-            raise SyntaxError(
-                "Usage: record define <name> <field>:<type>[=<default>]... or "
-                "record create <type> <variable> <field-value>..."
-            )
-        name = parts[2]
-        type_parameters: tuple[str, ...] = ()
-        generic_separator = name.find("<")
-        if generic_separator >= 0:
-            if not name.endswith(">"):
-                raise SyntaxError(
-                    "Generic record names must end with '<parameters>'."
-                )
-            generic_source = name[generic_separator + 1:-1]
-            type_parameters = tuple(
-                item.strip() for item in generic_source.split(",")
-            )
-            if (
-                not type_parameters
-                or any(not item.isidentifier() for item in type_parameters)
-            ):
-                raise SyntaxError("Generic type parameters must be identifiers.")
-            name = name[:generic_separator]
-        if not name.isidentifier() or name in TYPES or name in runtime.records:
-            raise ValueError(f"Invalid or already defined record type '{name}'.")
-        if len(parts) < 4:
-            raise SyntaxError("A record must define at least one field.")
-        fields: dict[str, str] = {}
-        defaults: dict[str, str] = {}
-        constants: set[str] = set()
-        constant_next = False
-        for declaration in parts[3:]:
-            if declaration in ("const", "mutable"):
-                constant_next = declaration == "const"
-                continue
-            if ":" not in declaration:
-                raise SyntaxError(
-                    "Record fields must use <field>:<type>[=<default>] syntax."
-                )
-            field_name, field_type = declaration.split(":", 1)
-            field_type, default_separator, default_source = field_type.partition("=")
-            if not field_name.isidentifier() or field_name in fields:
-                raise ValueError(f"Invalid or duplicate record field '{field_name}'.")
-            if default_separator and not default_source:
-                raise SyntaxError(
-                    f"Default value for record field '{field_name}' is missing."
-                )
-            if (
-                not runtime.type_is_known(field_type)
-                and field_type not in type_parameters
-            ):
-                raise ValueError(f"Unknown type: {field_type}")
-            fields[field_name] = format_type(parse_type(field_type))
-            if constant_next:
-                constants.add(field_name)
-                constant_next = False
-            if default_separator:
-                defaults[field_name] = default_source
-        runtime.records[name] = RecordDefinition(
-            fields, defaults, constants, type_parameters
+
+def _command_define(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    if (
+        len(parts) < 5
+        or parts[1] not in ("var", "const")
+        or "=" not in parts[2:]
+    ):
+        raise SyntaxError(
+            "Usage: define var <name>: <type> = <value> "
+            "(or define const for an immutable value)"
         )
+    is_constant = parts[1] == "const"
+    equal_index = parts.index("=", 2)
+    declaration = " ".join(parts[2:equal_index])
+    if ":" not in declaration:
+        raise SyntaxError("Usage: define var <name>: <type> = <value>")
+    target_source, type_source = declaration.split(":", 1)
+    target_source, type_source = target_source.strip(), type_source.strip()
+    if not target_source or not type_source:
+        raise SyntaxError("Usage: define var <name>: <type> = <value>")
+    if not any(character in target_source for character in "([,"):
+        if not target_source.isidentifier():
+            raise SyntaxError("Variable name must be an identifier.")
+    value_type = format_type(parse_type(type_source))
+    if not runtime.type_is_known(value_type):
+        raise ValueError(f"Unknown type: {value_type}")
+    value_source = " ".join(parts[equal_index + 1:])
+    define = runtime.define_const if is_constant else runtime.define_var
+    if target_source.isidentifier():
+        if value_type in runtime.records:
+            variable = runtime.get_var(value_source)
+            if variable is None or variable["type"] != value_type:
+                raise TypeError(f"Expected a '{value_type}' record variable.")
+            value = variable["value"]
+        else:
+            value = parse_value(value_source, value_type, runtime)
+        define(target_source, value_type, value)
         return
+    target = parse_pattern(target_source, "declaration target")
+    names = pattern_names(target)
+    element_types = _destructuring_types(value_type, names)
+    try:
+        value = parse_value(value_source, value_type, runtime)
+    except (TypeError, ValueError) as error:
+        raise TypeError(
+            f"Cannot destructure a value that does not match type "
+            f"'{value_type}'."
+        ) from error
+    pairs = unpack_pattern(target, value)
+    if len(pairs) != len(element_types):
+        raise ValueError("Destructuring declaration type does not match its targets.")
+    for (name, item), item_type in zip(pairs, element_types):
+        define(name, item_type, item)
 
-    if command == "enum":
-        execute_enum_command(parts, runtime)
-        return
 
-    if command == "type" and len(parts) >= 2 and parts[1] in ("define", "alias"):
+def _command_record(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    if len(parts) < 3 or parts[1] != "define":
+        if len(parts) >= 2 and parts[1] == "create":
+            _create_record(parts, runtime)
+            return
+        raise SyntaxError(
+            "Usage: record define <name> <field>:<type>[=<default>]... or "
+            "record create <type> <variable> <field-value>..."
+        )
+    name = parts[2]
+    type_parameters: tuple[str, ...] = ()
+    generic_separator = name.find("<")
+    if generic_separator >= 0:
+        if not name.endswith(">"):
+            raise SyntaxError(
+                "Generic record names must end with '<parameters>'."
+            )
+        generic_source = name[generic_separator + 1:-1]
+        type_parameters = tuple(
+            item.strip() for item in generic_source.split(",")
+        )
+        if (
+            not type_parameters
+            or any(not item.isidentifier() for item in type_parameters)
+        ):
+            raise SyntaxError("Generic type parameters must be identifiers.")
+        name = name[:generic_separator]
+    if not name.isidentifier() or name in TYPES or name in runtime.records:
+        raise ValueError(f"Invalid or already defined record type '{name}'.")
+    if len(parts) < 4:
+        raise SyntaxError("A record must define at least one field.")
+    fields: dict[str, str] = {}
+    defaults: dict[str, str] = {}
+    constants: set[str] = set()
+    constant_next = False
+    for declaration in parts[3:]:
+        if declaration in ("const", "mutable"):
+            constant_next = declaration == "const"
+            continue
+        if ":" not in declaration:
+            raise SyntaxError(
+                "Record fields must use <field>:<type>[=<default>] syntax."
+            )
+        field_name, field_type = declaration.split(":", 1)
+        field_type, default_separator, default_source = field_type.partition("=")
+        if not field_name.isidentifier() or field_name in fields:
+            raise ValueError(f"Invalid or duplicate record field '{field_name}'.")
+        if default_separator and not default_source:
+            raise SyntaxError(
+                f"Default value for record field '{field_name}' is missing."
+            )
+        if (
+            not runtime.type_is_known(field_type)
+            and field_type not in type_parameters
+        ):
+            raise ValueError(f"Unknown type: {field_type}")
+        fields[field_name] = format_type(parse_type(field_type))
+        if constant_next:
+            constants.add(field_name)
+            constant_next = False
+        if default_separator:
+            defaults[field_name] = default_source
+    runtime.records[name] = RecordDefinition(
+        fields, defaults, constants, type_parameters
+    )
+
+
+def _command_enum(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    execute_enum_command(parts, runtime)
+
+
+def _command_type(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    if len(parts) >= 2 and parts[1] in ("define", "alias"):
         execute_type_command(parts, runtime)
         return
+    _execute_utility_command(parts, runtime)
 
-    if command == "assert":
-        if len(parts) not in (2, 3):
-            raise SyntaxError("Usage: assert <boolean> [message]")
-        condition = resolve(parts[1], runtime)
-        if not isinstance(condition, bool):
-            raise TypeError("Assertion condition must be a boolean.")
-        if not condition:
-            message = resolve(parts[2], runtime) if len(parts) == 3 else "Assertion failed."
-            if not isinstance(message, str):
-                raise TypeError("Assertion message must be a string.")
-            raise AssertionError(f"Assertion failed: {message}")
-        return
 
-    if command == "expect":
-        if not runtime.in_test:
-            raise SyntaxError("expect may only appear inside a test block.")
-        if len(parts) < 2:
-            raise SyntaxError("Usage: expect <boolean expression>")
-        expression = " ".join(parts[1:])
-        condition = evaluate_expression(expression, runtime)
-        if not isinstance(condition, bool):
-            raise TypeError("Expectation must evaluate to a boolean.")
-        if not condition:
-            raise AssertionError(f"Expectation failed: {expression}")
-        return
+def _command_assert(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    if len(parts) not in (2, 3):
+        raise SyntaxError("Usage: assert <boolean> [message]")
+    condition = resolve(parts[1], runtime)
+    if not isinstance(condition, bool):
+        raise TypeError("Assertion condition must be a boolean.")
+    if not condition:
+        message = resolve(parts[2], runtime) if len(parts) == 3 else "Assertion failed."
+        if not isinstance(message, str):
+            raise TypeError("Assertion message must be a string.")
+        raise AssertionError(f"Assertion failed: {message}")
 
-    if command == "convert":
-        if len(parts) == 4 and parts[2] == "to":
-            name, target_type = parts[1], parts[3]
-        elif len(parts) == 3:
-            name, target_type = parts[1], parts[2]
-        else:
-            raise SyntaxError("Usage: convert <variable> to <type>")
-        variable = runtime.require_var(name)
-        try:
-            converted = convert_value(variable["value"], target_type)
-        except (TypeError, ValueError, OverflowError) as error:
-            raise ValueError(f"Cannot convert '{name}' to {target_type}: {error}") from error
-        runtime.update_var(name, target_type, converted)
-        return
 
-    if command == "arith":
-        single_ops = {"abs", "round", "sum", "bin", "hex", "oct"}
-        if len(parts) == 3 and parts[1] in single_ops | {"max", "min"}:
-            result = arith.arith(parts[1], parts[2], None, runtime)
-        elif len(parts) == 4 and parts[1] not in single_ops:
-            result = arith.arith(parts[1], parts[2], parts[3], runtime)
-        else:
-            raise SyntaxError(
-                "Usage: arith <abs|round|sum|bin|hex|oct> <value> "
-                "OR arith <operation> <value1> <value2>"
-            )
-        print(result)
-        return
+def _command_expect(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    if not runtime.in_test:
+        raise SyntaxError("expect may only appear inside a test block.")
+    if len(parts) < 2:
+        raise SyntaxError("Usage: expect <boolean expression>")
+    expression = " ".join(parts[1:])
+    condition = evaluate_expression(expression, runtime)
+    if not isinstance(condition, bool):
+        raise TypeError("Expectation must evaluate to a boolean.")
+    if not condition:
+        raise AssertionError(f"Expectation failed: {expression}")
 
-    if command == "compare":
-        if len(parts) < 4:
-            raise SyntaxError("Usage: compare <expression> <bool_variable>")
-        destination_name = parts[-1]
-        destination = runtime.require_var(destination_name)
-        if destination["type"] != "bool":
-            raise TypeError(
-                f"Destination variable '{destination_name}' must be a defined boolean."
-            )
-        result = evaluate_expression(" ".join(parts[1:-1]), runtime)
-        if not isinstance(result, bool):
-            raise TypeError("Comparison expression must evaluate to a boolean.")
-        runtime.assign_var(destination_name, result)
-        return
 
-    if command in ("list", "dict", "set", "tuple"):
-        execute_collection_command(parts, runtime)
-        return
+def _command_convert(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    if len(parts) == 4 and parts[2] == "to":
+        name, target_type = parts[1], parts[3]
+    elif len(parts) == 3:
+        name, target_type = parts[1], parts[2]
+    else:
+        raise SyntaxError("Usage: convert <variable> to <type>")
+    variable = runtime.require_var(name)
+    try:
+        converted = convert_value(variable["value"], target_type)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError(f"Cannot convert '{name}' to {target_type}: {error}") from error
+    runtime.update_var(name, target_type, converted)
 
-    if command in ("text", "open", "close", "file"):
-        execute_io_command(parts, runtime)
-        return
 
-    if command in ("getattr", "hasattr", "setattr"):
-        _execute_attribute_command(parts, runtime)
-        return
-
-    if command in ("bytes", "bytearray"):
-        if len(parts) != 3:
-            raise SyntaxError(f"Usage: {command} <value_or_var> <dest_var>")
-        value = resolve(parts[1], runtime)
-        result = value if isinstance(value, TYPES[command]) else str(value).encode("utf-8")
-        if command == "bytearray":
-            result = bytearray(result)
-        _assign(runtime, parts[2], result)
-        return
-
-    if command in ("all", "any"):
-        if len(parts) != 3:
-            raise SyntaxError(f"Usage: {command} <collection> <dest_bool_var>")
-        collection = runtime.require_var(parts[1])
-        if collection["type"] not in ("list", "tuple", "set", "dict"):
-            raise TypeError(f"Variable '{parts[1]}' must be a defined collection.")
-        _assign(
-            runtime, parts[2],
-            utilities.all_values(collection["value"]) if command == "all"
-            else utilities.any_values(collection["value"]),
+def _command_arith(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    single_ops = {"abs", "round", "sum", "bin", "hex", "oct"}
+    if len(parts) == 3 and parts[1] in single_ops | {"max", "min"}:
+        result = arith.arith(parts[1], parts[2], None, runtime)
+    elif len(parts) == 4 and parts[1] not in single_ops:
+        result = arith.arith(parts[1], parts[2], parts[3], runtime)
+    else:
+        raise SyntaxError(
+            "Usage: arith <abs|round|sum|bin|hex|oct> <value> "
+            "OR arith <operation> <value1> <value2>"
         )
-        return
+    print(result)
 
-    if command in ("ascii", "repr"):
-        if len(parts) != 3:
-            raise SyntaxError(f"Usage: {command} <value_or_var> <dest_string_var>")
-        value = resolve(parts[1], runtime)
-        result = (
-            string_builtins.ascii_value(value) if command == "ascii"
-            else string_builtins.representation(value)
+
+def _command_compare(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    if len(parts) < 4:
+        raise SyntaxError("Usage: compare <expression> <bool_variable>")
+    destination_name = parts[-1]
+    destination = runtime.require_var(destination_name)
+    if destination["type"] != "bool":
+        raise TypeError(
+            f"Destination variable '{destination_name}' must be a defined boolean."
         )
-        _assign(runtime, parts[2], result)
-        return
+    result = evaluate_expression(" ".join(parts[1:-1]), runtime)
+    if not isinstance(result, bool):
+        raise TypeError("Comparison expression must evaluate to a boolean.")
+    runtime.assign_var(destination_name, result)
 
-    if command == "chr":
-        if len(parts) != 3:
-            raise SyntaxError("Usage: chr <integer_or_var> <dest_string_var>")
-        _assign(runtime, parts[2], string_builtins.character(resolve(parts[1], runtime)))
-        return
 
-    if command == "ord":
-        if len(parts) != 3:
-            raise SyntaxError("Usage: ord <character_or_var> <dest_int_var>")
-        _assign(runtime, parts[2], string_builtins.ordinal(resolve(parts[1], runtime)))
-        return
+def _command_collection(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    execute_collection_command(parts, runtime)
 
-    if command == "format":
-        if len(parts) not in (3, 4):
-            raise SyntaxError("Usage: format <value_or_var> <format_spec> <dest_string_var>")
-        value, spec, destination = resolve(parts[1], runtime), parts[2], parts[-1]
-        if len(parts) == 3:
-            value, spec, destination = resolve(parts[1], runtime), "", parts[2]
-        else:
-            spec = resolve(spec, runtime)
-        _assign(runtime, destination, string_builtins.format_value(value, str(spec)))
-        return
 
-    if command == "enumerate":
-        if len(parts) not in (3, 4):
-            raise SyntaxError("Usage: enumerate <iterable> <dest_list> [start]")
-        values = resolve(parts[1], runtime)
-        start = int(resolve(parts[3], runtime)) if len(parts) == 4 else 0
-        _assign(runtime, parts[2], iteration.enumerate_values(values, start))
-        return
+def _command_io(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    execute_io_command(parts, runtime)
 
-    if command in ("map", "filter"):
-        if len(parts) != 4:
-            raise SyntaxError(f"Usage: {command} <function> <iterable> <dest_list>")
-        function_name, iterable, destination = parts[1], resolve(parts[2], runtime), parts[3]
-        callback_variable = runtime.get_var(function_name)
-        lambda_callback = None
-        if (
-            callback_variable is not None
-            and isinstance(callback_variable["value"], LambdaValue)
-        ):
-            lambda_callback = callback_variable["value"]
-        elif (
-            callback_variable is not None
-            and isinstance(callback_variable["value"], FunctionReference)
-        ):
-            function_name = callback_variable["value"].name
 
-        def callback(value: Any) -> Any:
-            if lambda_callback is not None:
-                return lambda_callback(value)
-            if runtime.resolve_function(function_name) is not None:
-                result = invoke_function(function_name, [value])
-                if result is None:
-                    raise ValueError(
-                        f"Function '{function_name}' must return a value when used by {command}."
-                    )
-                return result
-            return _builtin_callable(function_name, value)
+def _command_attribute(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    _execute_attribute_command(parts, runtime)
 
-        result = (
-            iteration.map_values(callback, iterable) if command == "map"
-            else iteration.filter_values(callback, iterable)
+
+def _command_bytes(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    command = parts[0]
+    if len(parts) != 3:
+        raise SyntaxError(f"Usage: {command} <value_or_var> <dest_var>")
+    value = resolve(parts[1], runtime)
+    result = value if isinstance(value, TYPES[command]) else str(value).encode("utf-8")
+    if command == "bytearray":
+        result = bytearray(result)
+    _assign(runtime, parts[2], result)
+
+
+def _command_all_any(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    command = parts[0]
+    if len(parts) != 3:
+        raise SyntaxError(f"Usage: {command} <collection> <dest_bool_var>")
+    collection = runtime.require_var(parts[1])
+    if collection["type"] not in ("list", "tuple", "set", "dict"):
+        raise TypeError(f"Variable '{parts[1]}' must be a defined collection.")
+    _assign(
+        runtime, parts[2],
+        utilities.all_values(collection["value"]) if command == "all"
+        else utilities.any_values(collection["value"]),
+    )
+
+
+def _command_ascii_repr(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    command = parts[0]
+    if len(parts) != 3:
+        raise SyntaxError(f"Usage: {command} <value_or_var> <dest_string_var>")
+    value = resolve(parts[1], runtime)
+    result = (
+        string_builtins.ascii_value(value) if command == "ascii"
+        else string_builtins.representation(value)
+    )
+    _assign(runtime, parts[2], result)
+
+
+def _command_chr(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    if len(parts) != 3:
+        raise SyntaxError("Usage: chr <integer_or_var> <dest_string_var>")
+    _assign(runtime, parts[2], string_builtins.character(resolve(parts[1], runtime)))
+
+
+def _command_ord(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    if len(parts) != 3:
+        raise SyntaxError("Usage: ord <character_or_var> <dest_int_var>")
+    _assign(runtime, parts[2], string_builtins.ordinal(resolve(parts[1], runtime)))
+
+
+def _command_format(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    if len(parts) not in (3, 4):
+        raise SyntaxError("Usage: format <value_or_var> <format_spec> <dest_string_var>")
+    value, spec, destination = resolve(parts[1], runtime), parts[2], parts[-1]
+    if len(parts) == 3:
+        value, spec, destination = resolve(parts[1], runtime), "", parts[2]
+    else:
+        spec = resolve(spec, runtime)
+    _assign(runtime, destination, string_builtins.format_value(value, str(spec)))
+
+
+def _command_enumerate(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    if len(parts) not in (3, 4):
+        raise SyntaxError("Usage: enumerate <iterable> <dest_list> [start]")
+    values = resolve(parts[1], runtime)
+    start = int(resolve(parts[3], runtime)) if len(parts) == 4 else 0
+    _assign(runtime, parts[2], iteration.enumerate_values(values, start))
+
+
+def _command_map_filter(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    command = parts[0]
+    if len(parts) != 4:
+        raise SyntaxError(f"Usage: {command} <function> <iterable> <dest_list>")
+    function_name, iterable, destination = parts[1], resolve(parts[2], runtime), parts[3]
+    callback_variable = runtime.get_var(function_name)
+    lambda_callback = None
+    if (
+        callback_variable is not None
+        and isinstance(callback_variable["value"], LambdaValue)
+    ):
+        lambda_callback = callback_variable["value"]
+    elif (
+        callback_variable is not None
+        and isinstance(callback_variable["value"], FunctionReference)
+    ):
+        function_name = callback_variable["value"].name
+
+    def callback(value: Any) -> Any:
+        if lambda_callback is not None:
+            return lambda_callback(value)
+        if runtime.resolve_function(function_name) is not None:
+            result = invoke_function(function_name, [value])
+            if result is None:
+                raise ValueError(
+                    f"Function '{function_name}' must return a value when used by {command}."
+                )
+            return result
+        return _builtin_callable(function_name, value)
+
+    result = (
+        iteration.map_values(callback, iterable) if command == "map"
+        else iteration.filter_values(callback, iterable)
+    )
+    _assign(runtime, destination, result)
+
+
+def _command_iter(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    if len(parts) != 3:
+        raise SyntaxError("Usage: iter <iterable> <dest_iterator_var>")
+    iterator_value = iter(resolve(parts[1], runtime))
+    if hasattr(iterator_value, "close"):
+        runtime.register_resource(iterator_value)
+    if runtime.get_var(parts[2]) is None:
+        runtime.define_var(parts[2], "iterator", iterator_value)
+    else:
+        _assign(runtime, parts[2], iterator_value)
+
+
+def _command_next(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    if len(parts) not in (3, 4):
+        raise SyntaxError("Usage: next <iterator> <destination> [default]")
+    iterator_value = runtime.require_var(parts[1])
+    if iterator_value["type"] != "iterator":
+        raise TypeError(f"Variable '{parts[1]}' is not an iterator.")
+    default = resolve(parts[3], runtime) if len(parts) == 4 else ...
+    try:
+        result = next(iterator_value["value"]) if default is ... else next(iterator_value["value"], default)
+    except StopIteration as error:
+        raise ValueError("next() called on an exhausted iterator.") from error
+    _assign(runtime, parts[2], result)
+
+
+def _command_range(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    if len(parts) not in (3, 4, 5):
+        raise SyntaxError("Usage: range <stop> <dest_list> OR range <start> <stop> <dest_list> [step]")
+    if len(parts) == 3:
+        start, stop, step, destination = 0, int(resolve(parts[1], runtime)), 1, parts[2]
+    elif len(parts) == 4:
+        start, stop, step, destination = (
+            int(resolve(parts[1], runtime)), int(resolve(parts[2], runtime)), 1, parts[3]
         )
-        _assign(runtime, destination, result)
-        return
+    else:
+        start, stop, step, destination = (
+            int(resolve(parts[1], runtime)), int(resolve(parts[2], runtime)),
+            int(resolve(parts[4], runtime)), parts[3],
+        )
+    if step == 0:
+        raise ValueError("range() arg 3 must not be zero.")
+    _assign(runtime, destination, list(range(start, stop, step)))
 
-    if command == "iter":
-        if len(parts) != 3:
-            raise SyntaxError("Usage: iter <iterable> <dest_iterator_var>")
-        iterator_value = iter(resolve(parts[1], runtime))
-        if hasattr(iterator_value, "close"):
-            runtime.register_resource(iterator_value)
-        if runtime.get_var(parts[2]) is None:
-            runtime.define_var(parts[2], "iterator", iterator_value)
-        else:
-            _assign(runtime, parts[2], iterator_value)
-        return
 
-    if command == "next":
-        if len(parts) not in (3, 4):
-            raise SyntaxError("Usage: next <iterator> <destination> [default]")
-        iterator_value = runtime.require_var(parts[1])
-        if iterator_value["type"] != "iterator":
-            raise TypeError(f"Variable '{parts[1]}' is not an iterator.")
-        default = resolve(parts[3], runtime) if len(parts) == 4 else ...
-        try:
-            result = next(iterator_value["value"]) if default is ... else next(iterator_value["value"], default)
-        except StopIteration as error:
-            raise ValueError("next() called on an exhausted iterator.") from error
-        _assign(runtime, parts[2], result)
-        return
+def _command_reversed(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    if len(parts) != 3:
+        raise SyntaxError("Usage: reversed <iterable> <dest_list>")
+    _assign(runtime, parts[2], iteration.reversed_values(resolve(parts[1], runtime)))
 
-    if command == "range":
-        if len(parts) not in (3, 4, 5):
-            raise SyntaxError("Usage: range <stop> <dest_list> OR range <start> <stop> <dest_list> [step]")
-        if len(parts) == 3:
-            start, stop, step, destination = 0, int(resolve(parts[1], runtime)), 1, parts[2]
-        elif len(parts) == 4:
-            start, stop, step, destination = (
-                int(resolve(parts[1], runtime)), int(resolve(parts[2], runtime)), 1, parts[3]
-            )
-        else:
-            start, stop, step, destination = (
-                int(resolve(parts[1], runtime)), int(resolve(parts[2], runtime)),
-                int(resolve(parts[4], runtime)), parts[3],
-            )
-        if step == 0:
-            raise ValueError("range() arg 3 must not be zero.")
-        _assign(runtime, destination, list(range(start, stop, step)))
-        return
 
-    if command == "reversed":
-        if len(parts) != 3:
-            raise SyntaxError("Usage: reversed <iterable> <dest_list>")
-        _assign(runtime, parts[2], iteration.reversed_values(resolve(parts[1], runtime)))
-        return
+def _command_slice(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    if len(parts) not in (5, 6):
+        raise SyntaxError("Usage: slice <iterable> <start> <stop> <dest> [step]")
+    source = runtime.require_var(parts[1])
+    start, stop = int(resolve(parts[2], runtime)), int(resolve(parts[3], runtime))
+    step = int(resolve(parts[5], runtime)) if len(parts) == 6 else None
+    result = iteration.slice_values(source["value"], start, stop, step)
+    destination = parts[4]
+    runtime.assign_var(destination, result)
 
-    if command == "slice":
-        if len(parts) not in (5, 6):
-            raise SyntaxError("Usage: slice <iterable> <start> <stop> <dest> [step]")
-        source = runtime.require_var(parts[1])
-        start, stop = int(resolve(parts[2], runtime)), int(resolve(parts[3], runtime))
-        step = int(resolve(parts[5], runtime)) if len(parts) == 6 else None
-        result = iteration.slice_values(source["value"], start, stop, step)
-        destination = parts[4]
-        runtime.assign_var(destination, result)
-        return
 
-    if command == "sorted":
-        if len(parts) not in (3, 4):
-            raise SyntaxError("Usage: sorted <iterable> <dest_list> [reverse]")
-        reverse = resolve(parts[3], runtime) if len(parts) == 4 else False
-        if not isinstance(reverse, bool):
-            raise TypeError("sorted() reverse option must be boolean.")
-        _assign(runtime, parts[2], iteration.sorted_values(resolve(parts[1], runtime), reverse))
-        return
+def _command_sorted(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    if len(parts) not in (3, 4):
+        raise SyntaxError("Usage: sorted <iterable> <dest_list> [reverse]")
+    reverse = resolve(parts[3], runtime) if len(parts) == 4 else False
+    if not isinstance(reverse, bool):
+        raise TypeError("sorted() reverse option must be boolean.")
+    _assign(runtime, parts[2], iteration.sorted_values(resolve(parts[1], runtime), reverse))
 
-    if command == "zip":
-        if len(parts) < 4:
-            raise SyntaxError("Usage: zip <iterable1> <iterable2> [...] <dest_list>")
-        values = [resolve(name, runtime) for name in parts[1:-1]]
-        _assign(runtime, parts[-1], iteration.zip_values(*values))
-        return
 
-    if command in ("bool", "callable", "id", "len", "type", "vars", "wait"):
-        _execute_utility_command(parts, runtime)
-        return
+def _command_zip(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    if len(parts) < 4:
+        raise SyntaxError("Usage: zip <iterable1> <iterable2> [...] <dest_list>")
+    values = [resolve(name, runtime) for name in parts[1:-1]]
+    _assign(runtime, parts[-1], iteration.zip_values(*values))
 
-    raise SyntaxError(f"Unknown command: {command}")
 
+def _command_utility(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    _execute_utility_command(parts, runtime)
+
+
+_COMMAND_HANDLERS: dict[str, Callable[..., None]] = {
+    "set": _command_set,
+    "ffi": _command_ffi,
+    "define": _command_define,
+    "record": _command_record,
+    "enum": _command_enum,
+    "type": _command_type,
+    "assert": _command_assert,
+    "expect": _command_expect,
+    "convert": _command_convert,
+    "arith": _command_arith,
+    "compare": _command_compare,
+    "list": _command_collection,
+    "dict": _command_collection,
+    "tuple": _command_collection,
+    "text": _command_io,
+    "open": _command_io,
+    "close": _command_io,
+    "file": _command_io,
+    "getattr": _command_attribute,
+    "hasattr": _command_attribute,
+    "setattr": _command_attribute,
+    "bytes": _command_bytes,
+    "bytearray": _command_bytes,
+    "all": _command_all_any,
+    "any": _command_all_any,
+    "ascii": _command_ascii_repr,
+    "repr": _command_ascii_repr,
+    "chr": _command_chr,
+    "ord": _command_ord,
+    "format": _command_format,
+    "enumerate": _command_enumerate,
+    "map": _command_map_filter,
+    "filter": _command_map_filter,
+    "iter": _command_iter,
+    "next": _command_next,
+    "range": _command_range,
+    "reversed": _command_reversed,
+    "slice": _command_slice,
+    "sorted": _command_sorted,
+    "zip": _command_zip,
+    "bool": _command_utility,
+    "callable": _command_utility,
+    "id": _command_utility,
+    "len": _command_utility,
+    "vars": _command_utility,
+    "wait": _command_utility,
+}
 
 def _execute_attribute_command(parts: list[str], runtime: Runtime) -> None:
     command = parts[0]

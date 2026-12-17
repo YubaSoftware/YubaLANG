@@ -147,7 +147,8 @@ def _invoke_function(
     if function is None:
         raise ValueError(f"Function '{name}' is not defined.")
     generic_bindings: dict[str, str] = {}
-    if function.type_parameters:
+    has_generics = bool(function.type_parameters)
+    if has_generics:
         if len(explicit_types) not in (0, len(function.type_parameters)):
             raise TypeError(
                 f"Function '{call_name}' expects "
@@ -156,96 +157,152 @@ def _invoke_function(
         for index, parameter_name in enumerate(function.type_parameters):
             if explicit_types:
                 generic_bindings[parameter_name] = explicit_types[index]
-    def substitute_type(type_source: str) -> str:
-        result = type_source
-        for parameter_name, concrete in generic_bindings.items():
-            result = re.sub(
-                rf"\b{re.escape(parameter_name)}\b",
-                concrete,
-                result,
-            )
-        return result
-    keyword_arguments = keyword_arguments or {}
-    if function.variadic_parameter is None and len(arguments) > len(function.parameters):
-        raise TypeError(
-            f"Function '{name}' expects {len(function.parameters)} argument(s), "
-            f"but got at least {len(arguments)}."
-        )
+    if has_generics or explicit_types:
+        def substitute_type(type_source: str) -> str:
+            result = type_source
+            for parameter_name, concrete in generic_bindings.items():
+                result = re.sub(
+                    rf"\b{re.escape(parameter_name)}\b",
+                    concrete,
+                    result,
+                )
+            return result
+    else:
+        def substitute_type(type_source: str) -> str:
+            return type_source
 
-    positional_count = min(len(arguments), len(function.parameters))
-    bound_arguments = dict(zip(function.parameters, arguments[:positional_count]))
-    extra_arguments = arguments[positional_count:]
-    for parameter, value in keyword_arguments.items():
-        if parameter not in function.parameters:
-            raise TypeError(f"Function '{name}' has no parameter named '{parameter}'.")
-        if parameter in bound_arguments:
-            raise TypeError(f"Function '{name}' got multiple values for '{parameter}'.")
-        bound_arguments[parameter] = value
-    missing = [
-        parameter for parameter in function.parameters
-        if parameter not in bound_arguments and parameter not in function.defaults
-    ]
-    if missing:
-        if not function.defaults and not keyword_arguments:
-            raise TypeError(
-                f"Function '{name}' expects {len(function.parameters)} argument(s), "
-                f"but got {len(arguments)}."
+    keyword_arguments = keyword_arguments or {}
+    parameter_count = len(function.parameters)
+    if (
+        not keyword_arguments
+        and not function.defaults
+        and not has_generics
+        and not explicit_types
+        and function.variadic_parameter is None
+        and len(arguments) == parameter_count
+    ):
+        # Hot path for plain positional calls: avoid intermediate argument
+        # dictionaries, slices, and type-substitution closures while keeping
+        # the same validation order and diagnostics as the general path.
+        parameter_types = function.parameter_types
+        type_slots = function.parameter_type_slots
+        if type_slots is None:
+            type_slots = tuple(
+                parameter_types.get(parameter)
+                for parameter in function.parameters
             )
-        raise TypeError(
-            f"Function '{name}' is missing required argument(s): {', '.join(missing)}."
-        )
-    bound_arguments.update({
-        parameter: value for parameter, value in function.defaults.items()
-        if parameter not in bound_arguments
-    })
-    if not explicit_types:
-        for parameter_name, expected_type in function.parameter_types.items():
-            if parameter_name not in bound_arguments:
-                continue
-            for type_parameter in function.type_parameters:
-                if type_parameter in re.findall(r"[A-Za-z_]\w*", expected_type):
-                    inferred = runtime.type_name(bound_arguments[parameter_name])
-                    generic_bindings[type_parameter] = inferred
-    for parameter, expected_type in function.parameter_types.items():
-        expected_type = substitute_type(expected_type)
-        if parameter in bound_arguments and not runtime.value_matches_type(
-            expected_type, bound_arguments[parameter]
+        local_scope: dict[str, dict[str, Any]] = {}
+        for parameter, expected_type, value in zip(
+            function.parameters, type_slots, arguments
         ):
-            actual_type = _type_of(bound_arguments[parameter])
-            raise TypeError(
-                f"Function '{name}' parameter '{parameter}' requires "
-                f"type '{expected_type}', got '{actual_type}'."
-            )
-        if (
-            parameter in bound_arguments
-            and expected_type == "float"
-            and isinstance(bound_arguments[parameter], int)
-            and not isinstance(bound_arguments[parameter], bool)
-        ):
-            bound_arguments[parameter] = float(bound_arguments[parameter])
-    local_scope = {
-        parameter: {
-            "type": substitute_type(function.parameter_types[parameter])
-            if parameter in function.parameter_types
-            else _type_of(bound_arguments[parameter]),
-            "value": bound_arguments[parameter],
-        }
-        for parameter in function.parameters
-    }
-    if function.variadic_parameter is not None:
-        variadic_type = function.parameter_types.get(function.variadic_parameter)
-        if variadic_type is not None:
-            for value in extra_arguments:
-                if not runtime.value_matches_type(variadic_type, value):
+            if expected_type is not None:
+                if not runtime.value_matches_type(expected_type, value):
+                    actual_type = _type_of(value)
                     raise TypeError(
-                        f"Function '{name}' variadic parameter "
-                        f"'{function.variadic_parameter}' requires type "
-                        f"'{variadic_type}'."
+                        f"Function '{name}' parameter '{parameter}' requires "
+                        f"type '{expected_type}', got '{actual_type}'."
                     )
-        local_scope[function.variadic_parameter] = {
-            "type": f"tuple[{variadic_type}]" if variadic_type else "tuple",
-            "value": tuple(extra_arguments),
+                if (
+                    expected_type == "float"
+                    and isinstance(value, int)
+                    and not isinstance(value, bool)
+                ):
+                    value = float(value)
+                local_scope[parameter] = {
+                    "type": expected_type,
+                    "value": value,
+                }
+            else:
+                local_scope[parameter] = {
+                    "type": _type_of(value),
+                    "value": value,
+                }
+        return_type = function.return_type
+    else:
+        if function.variadic_parameter is None and len(arguments) > parameter_count:
+            raise TypeError(
+                f"Function '{name}' expects {parameter_count} argument(s), "
+                f"but got at least {len(arguments)}."
+            )
+
+        positional_count = min(len(arguments), parameter_count)
+        bound_arguments = dict(zip(function.parameters, arguments[:positional_count]))
+        extra_arguments = arguments[positional_count:]
+        for parameter, value in keyword_arguments.items():
+            if parameter not in function.parameters:
+                raise TypeError(f"Function '{name}' has no parameter named '{parameter}'.")
+            if parameter in bound_arguments:
+                raise TypeError(f"Function '{name}' got multiple values for '{parameter}'.")
+            bound_arguments[parameter] = value
+        missing = [
+            parameter for parameter in function.parameters
+            if parameter not in bound_arguments and parameter not in function.defaults
+        ]
+        if missing:
+            if not function.defaults and not keyword_arguments:
+                raise TypeError(
+                    f"Function '{name}' expects {parameter_count} argument(s), "
+                    f"but got {len(arguments)}."
+                )
+            raise TypeError(
+                f"Function '{name}' is missing required argument(s): {', '.join(missing)}."
+            )
+        bound_arguments.update({
+            parameter: value for parameter, value in function.defaults.items()
+            if parameter not in bound_arguments
+        })
+        if not explicit_types:
+            for parameter_name, expected_type in function.parameter_types.items():
+                if parameter_name not in bound_arguments:
+                    continue
+                for type_parameter in function.type_parameters:
+                    if type_parameter in re.findall(r"[A-Za-z_]\w*", expected_type):
+                        inferred = runtime.type_name(bound_arguments[parameter_name])
+                        generic_bindings[type_parameter] = inferred
+        for parameter, expected_type in function.parameter_types.items():
+            expected_type = substitute_type(expected_type)
+            if parameter in bound_arguments and not runtime.value_matches_type(
+                expected_type, bound_arguments[parameter]
+            ):
+                actual_type = _type_of(bound_arguments[parameter])
+                raise TypeError(
+                    f"Function '{name}' parameter '{parameter}' requires "
+                    f"type '{expected_type}', got '{actual_type}'."
+                )
+            if (
+                parameter in bound_arguments
+                and expected_type == "float"
+                and isinstance(bound_arguments[parameter], int)
+                and not isinstance(bound_arguments[parameter], bool)
+            ):
+                bound_arguments[parameter] = float(bound_arguments[parameter])
+        local_scope = {
+            parameter: {
+                "type": substitute_type(function.parameter_types[parameter])
+                if parameter in function.parameter_types
+                else _type_of(bound_arguments[parameter]),
+                "value": bound_arguments[parameter],
+            }
+            for parameter in function.parameters
         }
+        if function.variadic_parameter is not None:
+            variadic_type = function.parameter_types.get(function.variadic_parameter)
+            if variadic_type is not None:
+                for value in extra_arguments:
+                    if not runtime.value_matches_type(variadic_type, value):
+                        raise TypeError(
+                            f"Function '{name}' variadic parameter "
+                            f"'{function.variadic_parameter}' requires type "
+                            f"'{variadic_type}'."
+                        )
+            local_scope[function.variadic_parameter] = {
+                "type": f"tuple[{variadic_type}]" if variadic_type else "tuple",
+                "value": tuple(extra_arguments),
+            }
+        return_type = (
+            substitute_type(function.return_type)
+            if function.return_type is not None else None
+        )
     caller_scopes = runtime.scopes
     caller_function_scope_starts = runtime.function_scope_starts
     runtime.scopes = [
@@ -384,21 +441,46 @@ def _module_file(module_name: str, runtime: Runtime, source_name: str) -> Path:
         package_root = runtime.project_root
     else:
         source_path = Path(source_name).resolve()
-        package_root = find_project_root(source_path)
+        if source_path in runtime.project_root_cache:
+            package_root = runtime.project_root_cache[source_path]
+        else:
+            package_root = find_project_root(source_path)
+            runtime.project_root_cache[source_path] = package_root
         if runtime.project_root is None:
             runtime.project_root = package_root
     if package_root is None:
         package_root = runtime.project_root
 
-    if (
-        package_root is not None
-        and parts[0] in read_manifest(package_root)["dependencies"]
-    ):
-        dependency_root = resolve_dependency(package_root, parts[0])
+    if package_root is not None:
+        manifest = runtime.manifest_cache.get(package_root)
+        if manifest is None:
+            manifest = read_manifest(package_root)
+            runtime.manifest_cache[package_root] = manifest
+        dependency_name = parts[0]
+        is_dependency = dependency_name in manifest["dependencies"]
+    else:
+        dependency_name = ""
+        is_dependency = False
+
+    if is_dependency:
+        cache_key = (package_root, dependency_name)
+        if cache_key in runtime.dependency_cache:
+            dependency_root = runtime.dependency_cache[cache_key]
+        else:
+            dependency_root = resolve_dependency(
+                package_root,
+                dependency_name,
+                runtime.manifest_cache,
+                runtime.lockfile_cache,
+            )
+            runtime.dependency_cache[cache_key] = dependency_root
         if dependency_root is None:
             raise PackageError(f"Dependency '{parts[0]}' could not be resolved.")
         if len(parts) == 1:
-            manifest = read_manifest(dependency_root)
+            manifest = runtime.manifest_cache.get(dependency_root)
+            if manifest is None:
+                manifest = read_manifest(dependency_root)
+                runtime.manifest_cache[dependency_root] = manifest
             return resolve_entry(dependency_root, manifest)
         base = dependency_root.joinpath(*parts[1:])
     else:
@@ -433,7 +515,11 @@ def _execute_import(parts: list[str], runtime: Runtime, source_name: str) -> Non
         module_path = None
         key = f"<yubalang-stdlib:{module_name}>"
     else:
-        module_path = _module_file(module_name, runtime, source_name)
+        cache_key = (source_name, module_name)
+        module_path = runtime.module_file_cache.get(cache_key)
+        if module_path is None:
+            module_path = _module_file(module_name, runtime, source_name)
+            runtime.module_file_cache[cache_key] = module_path
         key = str(module_path.resolve())
     if key in runtime.import_stack:
         cycle = " -> ".join((*runtime.import_stack, key))
@@ -707,6 +793,28 @@ def _collect_record_type_names(lines: list[str], runtime: Runtime) -> None:
             runtime.enum_type_names.add(parts[2])
 
 
+_LINE_SPECIAL_COMMANDS = frozenset(
+    {
+        "return",
+        "yield",
+        "defer",
+        "break",
+        "continue",
+        "throw",
+        "error",
+        "test",
+        "endtest",
+        "try",
+        "match",
+        "if",
+        "func",
+        "record",
+        "import",
+        "loop",
+    }
+)
+
+
 def execute_lines(
     lines: list[str],
     runtime: Runtime | None = None,
@@ -745,6 +853,10 @@ def execute_lines(
         try:
             parts = _split(source_line)
             command = parts[0] if parts else ""
+            if command not in _LINE_SPECIAL_COMMANDS:
+                _execute_parts(parts, runtime, source_name)
+                index += 1
+                continue
             if command == "return":
                 value = (
                     evaluate_expression(" ".join(parts[1:]), runtime)
@@ -1105,6 +1217,7 @@ def execute_lines(
                     namespace or "", defaults, variadic_parameter,
                     parameter_types, return_type, closure_scopes,
                     type_parameters, is_generator,
+                    tuple(parameter_types.get(name) for name in parameters),
                 )
                 if closure_scopes:
                     if is_private:
@@ -1225,6 +1338,9 @@ def execute_lines(
                     None,
                     parameter_types,
                     return_type,
+                    parameter_type_slots=tuple(
+                        parameter_types.get(name) for name in parameters
+                    ),
                 )
                 definition = runtime.records[record_type]
                 if kind == "method":
@@ -1351,7 +1467,9 @@ def run_file(
         lines = source_file.readlines()
     runtime = runtime or Runtime()
     runtime.program_args = list(program_args or [])
-    runtime.project_root = find_project_root(Path(filename))
+    resolved_source = Path(filename).resolve()
+    runtime.project_root = find_project_root(resolved_source)
+    runtime.project_root_cache[resolved_source] = runtime.project_root
     if debugger is None:
         events_path = os.environ.get("YUBALANG_DEBUG_EVENTS")
         if events_path:

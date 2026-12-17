@@ -3,9 +3,7 @@
 import hashlib
 import json
 import re
-import subprocess
 import sys
-import urllib.parse
 from pathlib import Path
 from typing import Any
 
@@ -451,6 +449,8 @@ def _check_registry_dependency(
     source: dict[str, Any],
     resolved: dict[str, Any],
 ) -> Path:
+    import urllib.parse
+
     endpoint = resolved.get("registry")
     artifact = resolved.get("artifact")
     version = resolved.get("version")
@@ -529,6 +529,8 @@ def _check_registry_dependency(
 
 
 def _git(root: Path, *arguments: str) -> str:
+    import subprocess
+
     try:
         result = subprocess.run(
             ["git", *arguments],
@@ -749,14 +751,27 @@ def _check(
     root: Path,
     package_stack: list[str],
     expected_dependencies: dict[str, Any] | None = None,
+    manifest_cache: dict[Path, dict[str, Any]] | None = None,
+    lockfile_cache: dict[Path, dict[str, Any]] | None = None,
 ) -> None:
-    manifest = read_manifest(root)
+    if manifest_cache is None:
+        manifest_cache = {}
+    if lockfile_cache is None:
+        lockfile_cache = {}
+    cache_key = root.resolve()
+    manifest = manifest_cache.get(cache_key)
+    if manifest is None:
+        manifest = read_manifest(root)
+        manifest_cache[cache_key] = manifest
     package_name = manifest["name"]
     if package_name in package_stack:
         cycle = " -> ".join((*package_stack, package_name))
         raise PackageError(f"Dependency cycle detected: {cycle}.")
     package_stack = [*package_stack, package_name]
-    lock = read_lockfile(root)
+    lock = lockfile_cache.get(cache_key)
+    if lock is None:
+        lock = read_lockfile(root)
+        lockfile_cache[cache_key] = lock
     has_nested_graph = lock["lock_version"] in (
         LOCK_VERSION,
         REGISTRY_LOCK_VERSION,
@@ -859,7 +874,11 @@ def _check(
                     f"Installed Git dependency '{name}' has modified files; "
                     "run 'YubaLANG package install' to restore the locked revision."
                 )
-        dependency_manifest = read_manifest(dependency_root)
+        dependency_key = dependency_root.resolve()
+        dependency_manifest = manifest_cache.get(dependency_key)
+        if dependency_manifest is None:
+            dependency_manifest = read_manifest(dependency_root)
+            manifest_cache[dependency_key] = dependency_manifest
         if dependency_manifest["name"] != name:
             raise PackageError(
                 f"Dependency '{name}' points to package "
@@ -876,7 +895,13 @@ def _check(
                     f"Package '{name}' metadata differs from the lockfile; "
                     "run 'YubaLANG package install'."
                 )
-            _check(dependency_root, package_stack, nested_dependencies)
+            _check(
+                dependency_root,
+                package_stack,
+                nested_dependencies,
+                manifest_cache,
+                lockfile_cache,
+            )
 
 
 def _parse_add(args: list[str]) -> tuple[str, dict[str, str]]:
@@ -1029,12 +1054,28 @@ def run_package_command(arguments: list[str]) -> int:
     return 0
 
 
-def resolve_dependency(root: Path, name: str) -> Path | None:
-    manifest = read_manifest(root)
+def resolve_dependency(
+    root: Path,
+    name: str,
+    manifest_cache: dict[Path, dict[str, Any]] | None = None,
+    lockfile_cache: dict[Path, dict[str, Any]] | None = None,
+) -> Path | None:
+    resolved_root = root.resolve()
+    if manifest_cache is None:
+        manifest_cache = {}
+    if lockfile_cache is None:
+        lockfile_cache = {}
+    manifest = manifest_cache.get(resolved_root)
+    if manifest is None:
+        manifest = read_manifest(root)
+        manifest_cache[resolved_root] = manifest
     if name not in manifest["dependencies"]:
         return None
-    check(root)
-    entry = read_lockfile(root)["dependencies"][name]
+    _check(resolved_root, [], None, manifest_cache, lockfile_cache)
+    lock = lockfile_cache.get(resolved_root)
+    if lock is None:
+        lock = read_lockfile(resolved_root)
+    entry = lock["dependencies"][name]
     resolved = entry["resolved"]
     if "path" in resolved:
         return (root / resolved["path"]).resolve()

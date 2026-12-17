@@ -1,26 +1,15 @@
 ﻿# YubaLANG Executable
 # Copyleft 🄯 2026 YubaLANG Tecnhologies\
 
-import json
 import sys
 from pathlib import Path
 
 from lang import console
-from lang.diagnostic_codes import explain_diagnostic
-from lang.formatter import FormatError, format_source
-from lang.interpreter import run_file
-from lang.lsp import serve
-from lang.packages import (
-    PackageError,
-    check as check_project,
-    find_project_root,
-    read_manifest,
-    resolve_entry,
-    run_package_command,
-)
-from lang.repl import run_repl
-from lang.test_runner import run_tests
 from lang.version import VERSION, format_json as version_json
+
+# Tool-specific modules (LSP, test runner, REPL, formatter, package commands,
+# debugger) are imported only in the branches that need them so plain script
+# execution does not pay for their imports.
 
 
 def _check_file(
@@ -43,6 +32,8 @@ def _check_file(
     warnings = [item for item in diagnostics if item.get("severity", 1) == 2]
 
     if json_output:
+        import json
+
         payload = {
             "schemaVersion": 1,
             "tool": "YubaLANG",
@@ -93,6 +84,15 @@ def _check_file(
 
 
 def _run_project(path: str = ".", program_args: list[str] | None = None) -> int:
+    from lang.interpreter import run_file
+    from lang.packages import (
+        PackageError,
+        check as check_project,
+        find_project_root,
+        read_manifest,
+        resolve_entry,
+    )
+
     root = find_project_root(Path(path))
     if root is None:
         print(f"run: no yuba.json found from {path}", file=sys.stderr)
@@ -114,7 +114,7 @@ def _format_paths(
     check: bool,
     config_path: str | None = None,
 ) -> int:
-    from lang.formatter import load_config
+    from lang.formatter import FormatError, format_source, load_config
 
     files: list[Path] = []
     for value in paths:
@@ -225,6 +225,7 @@ def _document_path(
 def _debug_file(filename: str, breakpoints: list[str]) -> int:
     from lang.debugger import Debugger
     from lang.debugger_frontend import DebuggerExit, DebuggerFrontend
+    from lang.interpreter import run_file
 
     def load_source(source_name: str) -> list[str] | None:
         try:
@@ -288,6 +289,8 @@ def main():
         return
 
     if len(sys.argv) == 2 and sys.argv[1] == "--lsp":
+        from lang.lsp import serve
+
         serve()
         return
 
@@ -380,6 +383,8 @@ def main():
                 source_loader=load_source,
             )
             debugger = frontend.debugger
+        from lang.repl import run_repl
+
         run_repl(debugger=debugger)
         return
 
@@ -400,6 +405,8 @@ def main():
         sys.exit(_run_project(project_path, program_args))
 
     if len(sys.argv) >= 2 and sys.argv[1] in ("package", "pkg"):
+        from lang.packages import run_package_command
+
         sys.exit(run_package_command(sys.argv[2:]))
 
     if len(sys.argv) >= 2 and sys.argv[1] == "check":
@@ -441,6 +448,8 @@ def main():
         if len(sys.argv) != 3:
             print("Usage: py YubaLANG.py explain <diagnostic-code>", file=sys.stderr)
             sys.exit(2)
+        from lang.diagnostic_codes import explain_diagnostic
+
         explanation = explain_diagnostic(sys.argv[2])
         if explanation is None:
             print(f"explain: unknown diagnostic code: {sys.argv[2]}", file=sys.stderr)
@@ -593,6 +602,8 @@ def main():
             sys.exit(2)
         if positional:
             path = Path(positional[0])
+        from lang.test_runner import run_tests
+
         sys.exit(
             run_tests(
                 path,
@@ -623,6 +634,8 @@ def main():
         sys.exit(1)
 
     filename = sys.argv[1]
+
+    from lang.interpreter import run_file
 
     run_file(filename, sys.argv[2:])
 

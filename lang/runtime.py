@@ -28,6 +28,7 @@ TYPES = {
 
 MAX_FUNCTION_CALL_DEPTH = 128
 MAX_COLLECTION_SIZE = 1_000_000
+_MISSING_CANDIDATE = object()
 
 
 class LanguageException(ValueError):
@@ -120,6 +121,7 @@ class UserFunction:
     closure_scopes: tuple[dict[str, dict[str, Any]], ...] = ()
     type_parameters: tuple[str, ...] = field(default_factory=tuple)
     is_generator: bool = False
+    parameter_type_slots: tuple[str | None, ...] | None = None
 
 
 @dataclass
@@ -196,6 +198,17 @@ class Runtime:
     yield_values: list[Any] = field(default_factory=list)
     in_generator: bool = False
     deferred_actions: list[list[Callable[[], None]]] = field(default_factory=list)
+    project_root_cache: dict[Path, Path | None] = field(default_factory=dict, repr=False)
+    manifest_cache: dict[Path, dict[str, Any]] = field(default_factory=dict, repr=False)
+    lockfile_cache: dict[Path, dict[str, Any]] = field(
+        default_factory=dict, repr=False
+    )
+    dependency_cache: dict[tuple[Path, str], Path | None] = field(
+        default_factory=dict, repr=False
+    )
+    module_file_cache: dict[tuple[str, str], Path] = field(
+        default_factory=dict, repr=False
+    )
 
     def __post_init__(self) -> None:
         for name in (
@@ -287,12 +300,17 @@ class Runtime:
         return self.functions.get(name) or self.closure_functions.get(name)
 
     def get_var(self, name: str) -> dict[str, Any] | None:
+        scopes = self.scopes
+        local = scopes[-1]
+        if name in local:
+            return local[name]
         start = self.function_scope_starts[-1] if self.function_scope_starts else 0
-        for scope in reversed(self.scopes[start:]):
+        for index in range(len(scopes) - 2, start - 1, -1):
+            scope = scopes[index]
             if name in scope:
                 return scope[name]
         if start:
-            return self.scopes[0].get(name)
+            return scopes[0].get(name)
         return None
 
     def define_var(self, name: str, var_type: str, value: Any) -> None:
@@ -423,26 +441,48 @@ class Runtime:
         self.close_resources()
 
     def update_var(self, name: str, var_type: str, value: Any) -> None:
-        if name in self.constants:
+        if self.constants and name in self.constants:
             raise TypeError(f"Cannot reassign constant '{name}'.")
-        self.check_collection_size(value)
+        if (
+            isinstance(value, (list, tuple, set, dict))
+            and len(value) > self.max_collection_size
+        ):
+            raise ValueError(
+                f"Collection size {len(value)} exceeds the maximum of "
+                f"{self.max_collection_size}."
+            )
         start = self.function_scope_starts[-1] if self.function_scope_starts else 0
-        target_scope = next(
-            (scope for scope in reversed(self.scopes[start:]) if name in scope),
-            None,
-        )
-        if target_scope is None and start and name in self.scopes[0]:
-            target_scope = self.scopes[0]
-        if target_scope is None:
-            raise ValueError(f"Variable '{name}' is not defined.")
-        target_scope[name] = {"type": var_type, "value": value}
+        scopes = self.scopes
+        for index in range(len(scopes) - 1, start - 1, -1):
+            scope = scopes[index]
+            if name in scope:
+                scope[name] = {"type": var_type, "value": value}
+                return
+        if start:
+            global_scope = scopes[0]
+            if name in global_scope:
+                global_scope[name] = {"type": var_type, "value": value}
+                return
+        raise ValueError(f"Variable '{name}' is not defined.")
 
     def assign_var(self, name: str, value: Any) -> None:
         variable = self.require_var(name)
         var_type = variable["type"]
-        matches = self.value_matches_type(var_type, value)
-        if var_type == "float" and matches:
-            value = float(value)
+        if var_type in self.type_aliases:
+            matches = self.value_matches_type(var_type, value)
+        elif var_type == "int":
+            matches = isinstance(value, int) and not isinstance(value, bool)
+        elif var_type == "string":
+            matches = isinstance(value, str)
+        elif var_type == "bool":
+            matches = isinstance(value, bool)
+        elif var_type == "float":
+            matches = isinstance(value, float)
+            if not matches and isinstance(value, int) and not isinstance(value, bool):
+                matches = True
+                value = float(value)
+        else:
+            matches = self.value_matches_type(var_type, value)
         if not matches:
             actual_type = self.type_name(value)
             raise TypeError(
@@ -577,16 +617,36 @@ class Runtime:
             return "iterator"
         return type(value).__name__
 
-    def validate_container_mutation(self, container: Any, candidate: Any) -> None:
-        self.check_collection_size(candidate)
+    def validate_container_mutation(
+        self,
+        container: Any,
+        candidate: Any = _MISSING_CANDIDATE,
+        *,
+        candidate_factory: Callable[[], Any] | None = None,
+        new_size: int | None = None,
+    ) -> None:
+        has_candidate = candidate is not _MISSING_CANDIDATE
+        if has_candidate:
+            self.check_collection_size(candidate)
+        elif new_size is not None and new_size > self.max_collection_size:
+            raise ValueError(
+                f"Collection size {new_size} exceeds the maximum of "
+                f"{self.max_collection_size}."
+            )
         visited: set[tuple[int, TypeSpec]] = set()
 
         def check(value: Any, spec: TypeSpec) -> bool:
+            nonlocal candidate, has_candidate
             pair = (id(value), spec)
             if pair in visited:
                 return True
             visited.add(pair)
             if value is container:
+                if not has_candidate:
+                    assert candidate_factory is not None
+                    candidate = candidate_factory()
+                    has_candidate = True
+                    self.check_collection_size(candidate)
                 return self.value_matches_type(format_type(spec), candidate)
             if spec.name == "union":
                 return all(
@@ -625,6 +685,13 @@ class Runtime:
                 try:
                     spec = parse_type(variable["type"])
                 except ValueError:
+                    continue
+                if not (
+                    spec.arguments
+                    or spec.name == "union"
+                    or spec.name in self.records
+                    or variable["value"] is container
+                ):
                     continue
                 if not check(variable["value"], spec):
                     raise TypeError(

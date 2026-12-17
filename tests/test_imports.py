@@ -1,10 +1,15 @@
 import contextlib
 import io
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 from lang.interpreter import Runtime, execute_lines, run_file
+
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
 
 class ImportTests(unittest.TestCase):
@@ -207,6 +212,38 @@ class ImportTests(unittest.TestCase):
                 execute_lines(["import first"], Runtime(), str(root / "main.yl"))
 
         self.assertIn("Import cycle detected", output.getvalue())
+
+
+class LazyImportStartupTests(unittest.TestCase):
+    def test_plain_script_execution_does_not_import_optional_tool_modules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            program = Path(directory) / "empty.yl"
+            program.write_text("", encoding="utf-8")
+            code = (
+                "import sys\n"
+                f"sys.argv = ['YubaLANG.py', {str(program)!r}]\n"
+                "import YubaLANG\n"
+                "YubaLANG.main()\n"
+                "watched = [\n"
+                "    'lang.lsp', 'lang.test_runner', 'lang.repl',\n"
+                "    'lang.formatter', 'lang.debugger', 'sqlite3',\n"
+                "    'zipfile', 'urllib.request', 'urllib.parse', 'csv',\n"
+                "    'datetime', 'shutil', 'subprocess', 'tempfile',\n"
+                "    'statistics', 'decimal', 'uuid',\n"
+                "]\n"
+                "loaded = [name for name in watched if name in sys.modules]\n"
+                "print(','.join(loaded))\n"
+            )
+            result = subprocess.run(
+                [sys.executable, "-c", code],
+                cwd=REPOSITORY_ROOT,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=60,
+            )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.strip(), "")
 
 
 if __name__ == "__main__":

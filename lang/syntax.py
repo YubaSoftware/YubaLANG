@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 import shlex
+import sys
 
 
 @dataclass(frozen=True)
@@ -19,9 +20,14 @@ class CommandNode:
 
 def tokenize_line(line: str) -> tuple[str, ...]:
     try:
-        return tuple(shlex.split(line, posix=False, comments=True))
+        tokens = shlex.split(line, posix=False, comments=True)
     except ValueError as error:
         raise SyntaxError(f"Invalid command quoting: {error}") from error
+    # Intern identifiers and command words so scope and dispatch lookups reuse
+    # one shared string object across tokenizations.
+    return tuple(
+        sys.intern(token) if token.isidentifier() else token for token in tokens
+    )
 
 
 def parse_line(

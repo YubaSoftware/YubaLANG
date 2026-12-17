@@ -6,7 +6,11 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+import lang.interpreter as interpreter_module
+import lang.packages as packages_module
+from lang.interpreter import Runtime, execute_lines
 from lang.packages import (
     PackageError,
     _satisfies_requirement,
@@ -163,6 +167,101 @@ class PackageManagerTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "wrong entry\n")
+
+    def test_imports_reuse_manifest_and_lockfile_reads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            project = root / "project"
+            first = root / "first"
+            second = root / "second"
+            write_package(
+                first,
+                "first",
+                "func define answer\n    return 1\nendfunc\n",
+            )
+            write_package(
+                second,
+                "second",
+                "func define answer\n    return 2\nendfunc\n",
+            )
+            (first / "extra.yl").write_text(
+                "func define extra\n    return 10\nendfunc\n",
+                encoding="utf-8",
+            )
+            (second / "extra.yl").write_text(
+                "func define extra\n    return 20\nendfunc\n",
+                encoding="utf-8",
+            )
+            write_package(
+                project,
+                "app",
+                "import first\n"
+                "import first.extra\n"
+                "import second\n"
+                "import second.extra\n",
+            )
+            manifest_path = project / "yuba.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest["dependencies"] = {
+                "first": {"path": "../first"},
+                "second": {"path": "../second"},
+            }
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            install(project)
+
+            runtime = Runtime()
+            with (
+                patch.object(
+                    packages_module,
+                    "read_manifest",
+                    wraps=packages_module.read_manifest,
+                ) as package_manifest_reads,
+                patch.object(
+                    interpreter_module,
+                    "read_manifest",
+                    wraps=interpreter_module.read_manifest,
+                ) as interpreter_manifest_reads,
+                patch.object(
+                    packages_module,
+                    "read_lockfile",
+                    wraps=packages_module.read_lockfile,
+                ) as lockfile_reads,
+            ):
+                execute_lines(
+                    [
+                        "import first",
+                        "import first.extra as first_extra",
+                        "import second",
+                        "import second.extra as second_extra",
+                        "import first",
+                    ],
+                    runtime,
+                    str(project / "main.yl"),
+                )
+
+            manifest_reads = [
+                call.args[0].resolve()
+                for call in (
+                    package_manifest_reads.call_args_list
+                    + interpreter_manifest_reads.call_args_list
+                )
+            ]
+            self.assertEqual(
+                sorted(path.name for path in manifest_reads),
+                ["first", "project", "second"],
+            )
+            self.assertEqual(
+                {path.resolve() for path in manifest_reads},
+                {project.resolve(), first.resolve(), second.resolve()},
+            )
+            lockfile_reads_by_root = [
+                call.args[0].resolve() for call in lockfile_reads.call_args_list
+            ]
+            self.assertEqual(len(lockfile_reads_by_root), 3)
+            self.assertEqual(
+                set(lockfile_reads_by_root),
+                {project.resolve(), first.resolve(), second.resolve()},
+            )
 
     def test_bundled_standard_library_runs_without_install_or_lockfile(self):
         with tempfile.TemporaryDirectory() as directory:
