@@ -196,6 +196,7 @@ class Runtime:
     current_location: tuple[str, int] = ("<memory>", 1)
     debugger: DebugHook | None = None
     coverage: CoverageHook | None = None
+    profiler: Any = None
     function_invoker: Callable[[str, list[Any], dict[str, Any] | None], Any] | None = None
     in_test: bool = False
     test_name: str | None = None
@@ -330,6 +331,8 @@ class Runtime:
                 f"Cannot redeclare constant '{name}' in the same scope."
             )
         self.check_collection_size(value)
+        if self.profiler is not None:
+            self.profiler.record_collection(value)
         self.scopes[-1][name] = {"type": var_type, "value": value}
 
     def define_const(self, name: str, var_type: str, value: Any) -> None:
@@ -399,6 +402,11 @@ class Runtime:
         if getattr(resource, "closed", False):
             self._closed_resource_ids.add(identifier)
             return
+        if self.profiler is not None:
+            self.profiler.record_event(
+                "resource_cleanup",
+                type(resource).__name__,
+            )
         close = getattr(resource, "close", None)
         if close is None:
             raise TypeError("Resources must provide a close() method.")
@@ -439,6 +447,11 @@ class Runtime:
                 continue
             closed_ids.add(identifier)
             try:
+                if self.profiler is not None:
+                    self.profiler.record_event(
+                        "resource_cleanup",
+                        type(resource).__name__,
+                    )
                 if not getattr(resource, "closed", False):
                     resource.close()
                 self._closed_resource_ids.add(identifier)
@@ -462,6 +475,8 @@ class Runtime:
                 f"Collection size {len(value)} exceeds the maximum of "
                 f"{self.max_collection_size}."
             )
+        if self.profiler is not None:
+            self.profiler.record_collection(value)
         start = self.function_scope_starts[-1] if self.function_scope_starts else 0
         scopes = self.scopes
         for index in range(len(scopes) - 1, start - 1, -1):
@@ -500,6 +515,8 @@ class Runtime:
                 f"Cannot assign a {actual_type} value to variable '{name}' "
                 f"of type '{var_type}'."
             )
+        if self.profiler is not None:
+            self.profiler.record_collection(value)
         self.update_var(name, var_type, value)
 
     def value_matches_type(self, var_type: str, value: Any) -> bool:

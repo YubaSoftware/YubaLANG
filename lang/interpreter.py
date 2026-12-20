@@ -152,6 +152,19 @@ def _invoke_function(
     runtime: Runtime,
     keyword_arguments: dict[str, Any] | None = None,
 ) -> Any:
+    profiler = runtime.profiler
+    if profiler is None:
+        return _invoke_function_impl(name, arguments, runtime, keyword_arguments)
+    with profiler.function(name):
+        return _invoke_function_impl(name, arguments, runtime, keyword_arguments)
+
+
+def _invoke_function_impl(
+    name: str,
+    arguments: list[Any],
+    runtime: Runtime,
+    keyword_arguments: dict[str, Any] | None = None,
+) -> Any:
     explicit_types: tuple[str, ...] = ()
     call_name = name
     if "<" in name and name.endswith(">"):
@@ -538,6 +551,8 @@ def _execute_import(parts: list[str], runtime: Runtime, source_name: str) -> Non
     if len(parts) not in (2, 4) or (len(parts) == 4 and parts[2] != "as"):
         raise SyntaxError("Usage: import <module> [as <namespace>]")
     module_name = parts[1]
+    if runtime.profiler is not None:
+        runtime.profiler.record_event("import", module_name, source_name)
     if not all(part.isidentifier() for part in module_name.split(".")):
         raise SyntaxError(f"Invalid module name '{module_name}'.")
     alias = parts[3] if len(parts) == 4 else module_name.split(".")[-1]
@@ -890,11 +905,18 @@ def _execute_lines_reference(
         if runtime.debugger is not None:
             runtime.debugger.on_line(runtime, source_name, statement_line)
 
+        profiler = runtime.profiler
+        command_name = raw_line.split(maxsplit=1)[0]
+        profile_started = (
+            profiler.start_command() if profiler is not None else None
+        )
         try:
             parts = _split(source_line)
             command = parts[0] if parts else ""
             if command not in _LINE_SPECIAL_COMMANDS:
                 _execute_parts(parts, runtime, source_name)
+                if profile_started is not None:
+                    profiler.finish_command(profile_started, command_name)
                 index += 1
                 continue
             if command == "return":
@@ -1482,6 +1504,8 @@ def _execute_lines_reference(
             KeyError, AttributeError, OverflowError, OSError, EOFError, RecursionError,
             AssertionError, MemoryError, LanguageException,
         ) as error:
+            if profile_started is not None:
+                profiler.finish_command(profile_started, command_name)
             if runtime.in_test:
                 raise
             if runtime.debugger is not None:
@@ -1494,6 +1518,12 @@ def _execute_lines_reference(
                 ) from error
             print(format_diagnostic(error, source_name, statement_line, source_line, runtime))
             raise SystemExit(1) from error
+        except BaseException:
+            if profile_started is not None:
+                profiler.finish_command(profile_started, command_name)
+            raise
+        if profile_started is not None:
+            profiler.finish_command(profile_started, command_name)
         index += 1
 
 
@@ -1531,6 +1561,8 @@ def execute_lines(
     selected = runtime.engine
     if selected == "auto":
         selected = "bytecode" if _should_use_bytecode(lines) else "interpreter"
+    if runtime.profiler is not None:
+        selected = "interpreter"
     if selected == "bytecode":
         from .bytecode import execute_lines_bytecode
 

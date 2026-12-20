@@ -241,6 +241,21 @@ optimizations preserve behavior and diagnostics.
 
 See the [profiling guide](profiling.md) for finding the next bottleneck.
 
+## 1.5 YubaLANG profile reports
+
+`YubaLANG profile <file.yl>` adds per-command and per-function timing to a
+single program run. It also reports traced allocations and collection-size
+summaries. `--json` emits a versioned machine-readable report, `--output PATH`
+writes it to a file, and `--trace` adds call, import, resource-cleanup, and
+task-scheduling events.
+
+The report is opt-in and the normal execution path has no profiling hooks when
+the command is not used. A profile without `--output` redirects program stdout
+to stderr so report output is not mixed with normal program output. With
+`--output`, program stdout remains stdout and the report is written to the
+file. The [profiling guide](profiling.md) explains how to read the hot-command
+and hot-function lists and reproduce a profile.
+
 ## 1.5 bytecode-engine report
 
 Milestone 2 adds the experimental VM and cache described in the

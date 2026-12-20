@@ -56,7 +56,7 @@ master reference remain at the top level.
   release matrix, including Tier 1 and Tier 2 emulated architecture CI.
 - [Runtime performance](tools/performance.md): benchmarks, 1.5 interpreter-speed and bytecode-engine reports, and measurement details.
 - [Bytecode engine and cache](tools/bytecode.md): experimental VM, engine switch, instruction format, validation-first cache, and trust model.
-- [Profiling guide](tools/profiling.md): finding the next bottleneck with the benchmark harness and Python's built-in profiler.
+- [Profiling guide](tools/profiling.md): finding the next bottleneck with YubaLANG profile reports, the benchmark harness, and Python's built-in profiler.
 
 ## Interoperability and version history
 

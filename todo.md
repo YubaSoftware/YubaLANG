@@ -151,17 +151,17 @@ workloads, and keep the interpreter available as the reference implementation.
 
 ## Milestone 3 - Profiling and observability
 
-- [ ] Add `YubaLANG profile <file.yl>` with per-command and per-function timing.
-- [ ] Add allocation and collection-size summaries.
-- [ ] Add optional tracing for calls, imports, resource cleanup, and task
+- [x] Add `YubaLANG profile <file.yl>` with per-command and per-function timing.
+- [x] Add allocation and collection-size summaries.
+- [x] Add optional tracing for calls, imports, resource cleanup, and task
   scheduling.
-- [ ] Support `--json` and `--output PATH` profiling reports so output never
+- [x] Support `--json` and `--output PATH` profiling reports so output never
   mixes with normal program stdout.
-- [ ] Keep profiling overhead absent or negligible when profiling is disabled.
-- [ ] Add tests that verify report shape, stdout isolation, and disabled-path
+- [x] Keep profiling overhead absent or negligible when profiling is disabled.
+- [x] Add tests that verify report shape, stdout isolation, and disabled-path
   overhead.
-- [ ] Publish worked examples for finding and fixing a slow program.
-- [ ] Explain how to interpret the report in the master reference and the
+- [x] Publish worked examples for finding and fixing a slow program.
+- [x] Explain how to interpret the report in the master reference and the
   performance guide.
 
 **Exit criteria**

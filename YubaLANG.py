@@ -397,6 +397,47 @@ def main():
             )
         )
 
+    if len(sys.argv) >= 2 and sys.argv[1] == "profile":
+        arguments = sys.argv[2:]
+        json_output = False
+        output: str | None = None
+        trace = False
+        positional: list[str] = []
+        while arguments:
+            argument = arguments.pop(0)
+            if argument == "--json":
+                json_output = True
+            elif argument == "--trace":
+                trace = True
+            elif argument in ("--output", "-o"):
+                if not arguments:
+                    print("profile: --output requires a path", file=sys.stderr)
+                    sys.exit(2)
+                output = arguments.pop(0)
+            elif argument.startswith("--output="):
+                output = argument.split("=", 1)[1]
+            elif argument.startswith("-"):
+                print(f"profile: unknown option: {argument}", file=sys.stderr)
+                sys.exit(2)
+            else:
+                positional.append(argument)
+        if len(positional) != 1:
+            print(
+                "Usage: py YubaLANG.py profile [--json] [--trace] "
+                "[--output PATH] <file.yl>",
+                file=sys.stderr,
+            )
+            sys.exit(2)
+        from lang.profiling import profile_file
+
+        profile_file(
+            positional[0],
+            json_output=json_output,
+            output_path=output,
+            trace=trace,
+        )
+        return
+
     if len(sys.argv) >= 2 and sys.argv[1] == "repl":
         arguments = sys.argv[2:]
         debug = False
@@ -669,6 +710,7 @@ def main():
             "run [project-directory] [-- arguments...] | repl | --lsp | "
             "init [directory] | version [--json] | "
             "doc [--format markdown|html] [--output PATH] [path] | "
+            "profile [--json] [--trace] [--output PATH] <file.yl> | "
             "check [--strict] [--deny-warnings] [--json] <file.yl> | "
             "explain <diagnostic-code> | "
             "debug [--break [file:]line]... <file.yl> | "

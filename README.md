@@ -45,6 +45,8 @@ or `--deny-warnings` for CI, `--json` for machine output, and
 `py -3 YubaLANG.py explain <code>` for a diagnostic description. For projects,
 run `py -3 YubaLANG.py run .`; for an interactive session, run
 `py -3 YubaLANG.py repl`.
+Profile one program with `py -3 YubaLANG.py profile <file.yl>`; add `--json`
+or `--output PATH` for machine-readable or file output.
 
 ## License
 

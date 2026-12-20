@@ -822,8 +822,13 @@ workload size; `--json` selects machine-readable output. Traced allocations
 are not process RSS. The [runtime performance report](tools/performance.md)
 records the 1.4 baseline, the 1.5 interpreter-speed results, and the 1.5
 bytecode-engine comparison; the [profiling guide](tools/profiling.md) explains
-how to use the benchmark and Python's built-in profiler to find the next
-bottleneck. The Milestone 1 optimizations cache parsing and type information,
+how to use `YubaLANG profile <file.yl>` to identify hot commands and functions,
+inspect allocation and collection summaries, and optionally trace calls,
+imports, resource cleanup, and task scheduling. `--json` emits a versioned
+report, while `--output PATH` writes it separately from normal program stdout.
+The guide also covers the benchmark and Python's built-in profiler for
+host-level bottlenecks. The Milestone 1 optimizations cache parsing and type
+information,
 intern names, use typed assignment/arithmetic/comparison and lazy
 mutation-validation fast paths, cache import metadata, and remove avoidable
 standard-library copies while preserving diagnostics and error locations.

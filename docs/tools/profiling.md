@@ -1,12 +1,65 @@
 # Profiling guide
 
-This short guide explains how to find the next performance bottleneck without
-needing to know Python internals. The interpreter is written in Python, but the
-benchmark harness and Python's built-in profiler report the same workload costs
-in plain terms: time spent in interpreter logic, time spent in library code,
-and time spent waiting on the operating system.
+This guide explains how to find the next performance bottleneck without
+needing to know Python internals. Start with YubaLANG's own profile report,
+then use the benchmark harness or Python's built-in profiler only when a
+host-level detail is needed.
 
-## 1. Measure the right workload first
+## 1. Profile one YubaLANG program
+
+Run:
+
+```powershell
+py -3 YubaLANG.py profile path\to\script.yl
+```
+
+The report shows elapsed time, hot commands, hot functions, traced allocation
+totals, and collection-size summaries. Normal program stdout is redirected to
+stderr so the human report stays readable.
+
+Use `--json` for a versioned machine-readable report:
+
+```powershell
+py -3 YubaLANG.py profile --json path\to\script.yl
+```
+
+The JSON report has `schema_version: 1`. `commands.hot` and `functions.hot`
+contain call counts, total time, and maximum single-call time. `allocations`
+contains current and peak traced bytes plus allocation count.
+`collections.by_type` contains count, total size, and maximum size for lists,
+dictionaries, sets, and tuples.
+
+Use `--output PATH` to write the report instead of printing it. This keeps
+normal program stdout on stdout and report output in the file:
+
+```powershell
+py -3 YubaLANG.py profile --json --output profile.json path\to\script.yl
+```
+
+Add `--trace` for timestamped events for calls, imports, resource cleanup, and
+task-scheduling hooks. The current runtime has no task scheduler, so task
+events appear when a scheduler is added or a host integration records one.
+
+Profiling is opt-in. With no profile command, the runtime keeps the normal
+execution path and adds no profiler hook or allocation tracing.
+
+### Worked example
+
+Suppose a script repeatedly appends to a list inside a loop. Profile it first:
+
+```powershell
+py -3 YubaLANG.py profile --json --output slow.json slow.yl
+```
+
+If `commands.hot` shows `list append` or `loop` consuming most of the time,
+inspect `functions.hot` next. A function with a high `total_seconds` and a
+small `max_seconds` is called many times, while a high `max_seconds` points to
+one expensive call. Make one change, profile again, and compare the same
+workload. For example, move a fixed calculation outside the loop or replace a
+repeated string concatenation with a list and join. Keep the input size and
+run count unchanged so the report compares the same work.
+
+## 2. Measure the right workload first
 
 Start with the repeatable benchmark suite from the repository root:
 
@@ -26,7 +79,7 @@ Isolate one workload in a small `.yl` file when a benchmark case is slow. Keep
 the script deterministic, remove output from the hot loop, and run it more than
 once before drawing conclusions.
 
-## 2. Find where the time goes
+## 3. Find where the time goes
 
 Python's built-in profiler needs no extra packages. Run it against your small
 script and sort by self time:
@@ -65,7 +118,7 @@ encoding and hashing wrappers taking very little; removing duplicate `bytes`
 copies in those wrappers was still worthwhile, but it could not change the
 overall I/O cost.
 
-## 3. Change one thing and verify it
+## 4. Change one thing and verify it
 
 Before changing code, capture the workload's median and keep a note of the
 workload size. Make one focused optimization, rerun the same command, and
@@ -83,7 +136,7 @@ within measurement noise, treat it as unproven. If a target cannot be met
 without changing language behavior, record the data and renegotiate it in the
 performance report instead of silently dropping it.
 
-## 4. Keep the loop simple
+## 5. Keep the loop simple
 
 A useful loop is: run a representative workload, profile it, pick the largest
 avoidable cost, make one change, check the benchmark and tests, and write down
