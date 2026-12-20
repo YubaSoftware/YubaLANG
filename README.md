@@ -47,6 +47,9 @@ run `py -3 YubaLANG.py run .`; for an interactive session, run
 `py -3 YubaLANG.py repl`.
 Profile one program with `py -3 YubaLANG.py profile <file.yl>`; add `--json`
 or `--output PATH` for machine-readable or file output.
+The initial milestone 4 async slice supports eager `async func` declarations
+and `await` inside async functions; scheduling and cancellation remain under
+development.
 
 ## License
 

@@ -199,6 +199,16 @@ def format_source(
             )
         ):
             blocks.append(("func", line_number))
+        elif command == "async" and (
+            len(parts) >= 4
+            and parts[1:3] == ("func", "define")
+        ):
+            blocks.append(("func", line_number))
+        elif command == "async" and (
+            len(parts) >= 5
+            and parts[1:4] == ("func", "private", "define")
+        ):
+            blocks.append(("func", line_number))
         elif command == "loop" and len(parts) >= 3 and parts[1] in ("for", "while"):
             blocks.append(("loop", line_number))
         elif command == "try":

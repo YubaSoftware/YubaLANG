@@ -489,11 +489,23 @@ def parse_expression(source: str) -> ast.expr:
     produces a new key automatically; no cross-run invalidation is required. The
     returned tree is treated as immutable by every caller, so sharing it is safe.
     """
+    normalized = _normalize(_rewrite_optional(_rewrite_coalesce(source)))
     try:
-        expression = ast.parse(
-            _normalize(_rewrite_optional(_rewrite_coalesce(source))),
-            mode="eval",
-        ).body
+        if normalized.strip().startswith("await "):
+            wrapper = ast.parse(
+                "async def __yuba_await__():\n"
+                f"    return {normalized}",
+                mode="exec",
+            )
+            function = wrapper.body[0]
+            if not isinstance(function, ast.AsyncFunctionDef):
+                raise SyntaxError("Invalid await expression.")
+            statement = function.body[0]
+            if not isinstance(statement, ast.Return):
+                raise SyntaxError("Invalid await expression.")
+            expression = statement.value
+        else:
+            expression = ast.parse(normalized, mode="eval").body
     except SyntaxError as error:
         raise SyntaxError(f"Invalid expression: {error.msg}.") from error
 
@@ -503,6 +515,9 @@ def parse_expression(source: str) -> ast.expr:
                 raise SyntaxError("Unsupported literal in expression.")
             return
         if isinstance(node, ast.Name):
+            return
+        if isinstance(node, ast.Await):
+            validate(node.value)
             return
         if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
             for item in node.elts:
@@ -660,6 +675,14 @@ def _evaluate_node(
         if variable is None:
             raise ValueError(f"Variable '{node.id}' is not defined.")
         return variable["value"]
+    if isinstance(node, ast.Await):
+        if runtime.async_context_depth <= 0:
+            raise SyntaxError("await requires an async function context.")
+        value = _evaluate_node(node.value, runtime, local_values)
+        resolve = getattr(value, "resolve", None)
+        if resolve is None:
+            return value
+        return resolve()
     if isinstance(node, ast.List):
         return _sequence_items(node.elts, runtime, local_values)
     if isinstance(node, ast.Tuple):

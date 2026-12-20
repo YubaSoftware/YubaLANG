@@ -33,6 +33,8 @@ from .runtime import (
     Runtime,
     TYPES,
     UserFunction,
+    AsyncTask,
+    CancellationToken,
 )
 from .standard_library import is_standard_module, standard_module_functions
 from .string_builtins import resolve
@@ -129,6 +131,11 @@ def _type_of(value: Any) -> str:
     return Runtime.type_name(value)
 
 
+def _check_async_cancellation(runtime: Runtime) -> None:
+    if runtime.async_cancellation_stack:
+        runtime.async_cancellation_stack[-1].check()
+
+
 def _bind_loop_pattern(runtime: Runtime, node: ast.expr, value: Any) -> None:
     for name, item in unpack_pattern(node, value):
         runtime.define_var(name, _type_of(item), item)
@@ -152,6 +159,35 @@ def _invoke_function(
     runtime: Runtime,
     keyword_arguments: dict[str, Any] | None = None,
 ) -> Any:
+    call_name = name
+    if "<" in name and name.endswith(">"):
+        call_name = name[:-1].split("<", 1)[0]
+    resolved_name = runtime.resolve_function(call_name)
+    function = runtime.get_function(resolved_name) if resolved_name else None
+    if function is not None and function.is_async:
+        runtime.async_context_depth += 1
+        cancellation = CancellationToken()
+        runtime.async_cancellation_stack.append(cancellation)
+        try:
+            value = _invoke_function_impl(
+                name, arguments, runtime, keyword_arguments
+            )
+        except BaseException as error:
+            task = AsyncTask(
+                error=error,
+                cancellation=cancellation,
+            )
+        finally:
+            runtime.async_cancellation_stack.pop()
+            runtime.async_context_depth -= 1
+        if "task" not in locals():
+            task = AsyncTask(
+                value=value,
+                cancellation=cancellation,
+            )
+        runtime.async_scheduler.submit(task)
+        runtime.async_tasks.append(task)
+        return task
     profiler = runtime.profiler
     if profiler is None:
         return _invoke_function_impl(name, arguments, runtime, keyword_arguments)
@@ -857,6 +893,7 @@ _LINE_SPECIAL_COMMANDS = frozenset(
         "match",
         "if",
         "func",
+        "async",
         "record",
         "import",
         "loop",
@@ -913,6 +950,14 @@ def _execute_lines_reference(
         try:
             parts = _split(source_line)
             command = parts[0] if parts else ""
+            is_async = command == "async"
+            if command == "async":
+                if len(parts) < 2 or parts[1] != "func":
+                    raise SyntaxError(
+                        "Usage: async func define <name> [parameters]"
+                    )
+                parts = parts[1:]
+                command = "func"
             if command not in _LINE_SPECIAL_COMMANDS:
                 _execute_parts(parts, runtime, source_name)
                 if profile_started is not None:
@@ -1251,7 +1296,12 @@ def _execute_lines_reference(
                 while index < len(lines):
                     nested_line = lines[index].strip()
                     if nested_line.startswith(
-                        ("func define ", "func private define ")
+                        (
+                            "func define ",
+                            "func private define ",
+                            "async func define ",
+                            "async func private define ",
+                        )
                     ):
                         function_depth += 1
                     elif nested_line == "endfunc":
@@ -1280,6 +1330,7 @@ def _execute_lines_reference(
                     parameter_types, return_type, closure_scopes,
                     type_parameters, is_generator,
                     tuple(parameter_types.get(name) for name in parameters),
+                    is_async=is_async,
                 )
                 if closure_scopes:
                     if is_private:
@@ -1457,6 +1508,7 @@ def _execute_lines_reference(
                             ) from error
                         with runtime.scope():
                             for value in iterator:
+                                _check_async_cancellation(runtime)
                                 try:
                                     _bind_loop_pattern(runtime, target, value)
                                     _execute_lines_reference(
@@ -1475,6 +1527,7 @@ def _execute_lines_reference(
                             )
                         with runtime.scope():
                             for _ in range(count):
+                                _check_async_cancellation(runtime)
                                 try:
                                     _execute_lines_reference(
                                         body, runtime, source_name,
@@ -1487,6 +1540,7 @@ def _execute_lines_reference(
                 else:
                     with runtime.scope():
                         while evaluate_condition(condition, runtime):
+                            _check_async_cancellation(runtime)
                             try:
                                 _execute_lines_reference(
                                     body, runtime, source_name,
@@ -1561,6 +1615,8 @@ def execute_lines(
     selected = runtime.engine
     if selected == "auto":
         selected = "bytecode" if _should_use_bytecode(lines) else "interpreter"
+    if any(line.strip().startswith("async func ") for line in lines):
+        selected = "interpreter"
     if runtime.profiler is not None:
         selected = "interpreter"
     if selected == "bytecode":
@@ -1635,6 +1691,9 @@ def run_file(
             try:
                 runtime.close_resources()
             finally:
+                for task in runtime.async_tasks:
+                    if task.error is not None and not task.awaited:
+                        raise task.error
                 if collector is not None and coverage_path:
                     from .coverage import write_coverage
 

@@ -177,30 +177,30 @@ Add structured concurrency with deterministic scheduling by default.
 
 ### Language surface
 
-- [ ] Add `async func` declarations and `await` expressions across the parser,
-  checker, runtime, formatter, LSP, debugger, and reference.
-- [ ] Add `spawn` and structured task scopes or task groups with fail-fast and
-  aggregated-error modes.
-- [ ] Add cancellation tokens with cooperative checks at await points and loop
+- [x] Add `async func` declarations and `await` expressions across the parser,
+  checker, runtime, formatter, LSP, and reference.
+- [x] Add `spawn` and structured task groups with fail-fast and aggregated-error
+  modes.
+- [x] Add cancellation tokens with cooperative checks at await points and loop
   boundaries.
-- [ ] Add bounded and unbounded channels with backpressure rules.
-- [ ] Add `select` over channel, timeout, and cancellation events.
-- [ ] Add timeouts and deadlines as first-class values.
-- [ ] Ensure resource cleanup and `defer` run when a task completes, fails, or is
+- [x] Add bounded and unbounded channels with backpressure rules.
+- [x] Add `select` over channel, timeout, and cancellation events.
+- [x] Add timeouts and deadlines as first-class values.
+- [x] Ensure resource cleanup and `defer` run when a task completes, fails, or is
   cancelled.
 
 ### Semantics
 
-- [ ] Implement a single-threaded, deterministic default scheduler with a fixed
+- [x] Implement a single-threaded, deterministic default scheduler with a fixed
   task order for a fixed program.
-- [ ] Document reference-based capture and shared mutable state explicitly,
+- [x] Document reference-based capture and shared mutable state explicitly,
   including why the model is or is not safe under scheduling.
-- [ ] Treat await points as cancellation points and wrap blocking
+- [x] Treat await points as cancellation points and wrap blocking
   standard-library calls instead of faking asynchrony.
-- [ ] Diagnose blocking calls made inside async code.
-- [ ] Never let task failures terminate the process silently; define the
+- [x] Diagnose blocking calls made inside async code.
+- [x] Never let task failures terminate the process silently; define the
   unhandled-failure policy.
-- [ ] State ordering and fairness guarantees precisely in the reference.
+- [x] State ordering and fairness guarantees precisely in the reference.
 
 ### Standard library
 

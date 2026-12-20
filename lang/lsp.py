@@ -28,7 +28,8 @@ _COMMANDS = {
     "range", "record", "repr",
     "return", "reversed", "set", "setattr", "slice", "sorted", "text",
     "throw", "try", "catch", "finally", "endtry", "tuple", "type", "vars",
-    "error",
+    "error", "async", "spawn", "cancel", "channel", "task", "deadline",
+    "select", "timeout",
     "wait", "zip", "enum", "match", "case", "endmatch",
 }
 _ARITY: dict[str, tuple[int, ...]] = {
@@ -41,6 +42,8 @@ _ARITY: dict[str, tuple[int, ...]] = {
     "ord": (3,), "range": (3, 4, 5), "repr": (3,), "reversed": (3,),
     "setattr": (4,), "slice": (5, 6), "sorted": (3, 4), "type": (3,),
     "vars": (1,), "wait": (2,),
+    "spawn": (4,), "cancel": (2, 3, 5), "channel": (3, 4, 5),
+    "task": (6,),     "deadline": (5,), "timeout": (5,), "select": (5,),
 }
 _HOVER: dict[str, str] = {
     "define": (
@@ -81,6 +84,17 @@ _HOVER: dict[str, str] = {
         "`func private define <name> ... endfunc` defines a module-private one. "
         "use `func call` to call it."
     ),
+    "async": (
+        "**`async func define <name> [parameters] ... endfunc`** defines an "
+        "eager async function. Use `await` inside another async function."
+    ),
+    "spawn": "**`spawn <function> [arguments] -> <destination>`** creates a task.",
+    "cancel": "**`cancel <task-or-token>`** requests cancellation.",
+    "channel": "**`channel create bounded|unbounded ...`** creates a channel.",
+    "task": "**`task group create|spawn|wait|cancel ...`** manages structured tasks.",
+    "deadline": "**`deadline create <seconds> -> <destination>`** creates a deadline.",
+    "timeout": "**`timeout create <seconds> -> <destination>`** creates a timeout.",
+    "select": "**`select channel <channel> ... -> <destination>`** selects a ready event.",
     "import": (
         "**`import <module> [as <namespace>]`** loads a local or installed "
         "module; call its functions with `func call namespace.function`."
@@ -212,6 +226,10 @@ def _function_definition(parts: list[str]) -> tuple[str, list[str]] | None:
         return parts[2], parts[3:]
     if len(parts) >= 4 and parts[:3] == ["func", "private", "define"]:
         return parts[3], parts[4:]
+    if len(parts) >= 4 and parts[:3] == ["async", "func", "define"]:
+        return parts[3], parts[4:]
+    if len(parts) >= 5 and parts[:4] == ["async", "func", "private", "define"]:
+        return parts[4], parts[5:]
     return None
 
 
@@ -280,6 +298,19 @@ def analyze_document(source: str, strict: bool = False) -> list[dict[str, Any]]:
             continue
 
         command = parts[0]
+        if command == "async":
+            if len(parts) < 2 or parts[1] != "func":
+                diagnostics.append(
+                    _diagnostic(
+                        line_number,
+                        raw_line,
+                        "Usage: async func define <name> [parameters]",
+                        "invalid-syntax",
+                    )
+                )
+                continue
+            parts = parts[1:]
+            command = "func"
         error: str | None = None
         code = "invalid-syntax"
         if command == "try":
@@ -993,6 +1024,7 @@ _SEMANTIC_TOKEN_TYPES = [
 _KEYWORDS = _COMMANDS | {
     "and", "or", "not", "in", "as", "true", "false", "none",
     "endfunc", "endif", "endloop", "endtry", "endmatch", "endtest",
+    "await",
     "else", "elseif", "finally", "test", "expect",
 }
 _TOKEN = re.compile(
@@ -1002,6 +1034,7 @@ _TOKEN = re.compile(
 _SNIPPETS = {
     "if": "if ${1:condition}\n\t$0\nendif",
     "func": "func define ${1:name} ${2:parameters}\n\t$0\nendfunc",
+    "async": "async func define ${1:name} ${2:parameters}\n\t$0\nendfunc",
     "loop": "loop for ${1:count}\n\t$0\nendloop",
     "try": "try\n\t$0\ncatch\nendtry",
     "match": "match ${1:value}\n\tcase ${2:pattern}\n\t\t$0\nendmatch",

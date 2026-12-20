@@ -11,7 +11,7 @@ from .enums import _split_declarations
 from .type_system import TypeSpec, format_type, is_known_type, parse_type
 
 
-_FUNCTION = re.compile(r"^func (?:private )?define ")
+_FUNCTION = re.compile(r"^(?:async )?func (?:private )?define ")
 _IDENTIFIER = re.compile(r"^[A-Za-z_]\w*$")
 
 
@@ -311,8 +311,19 @@ def _expression_type(
     variables: dict[str, str | None],
     functions: dict[str, str | None] | None,
 ) -> str | None:
+    normalized = _normalize_literals(source)
     try:
-        expression = ast.parse(_normalize_literals(source), mode="eval").body
+        if normalized.strip().startswith("await "):
+            wrapper = ast.parse(
+                "async def __yuba_await__():\n"
+                f"    return {normalized}",
+                mode="exec",
+            )
+            function = wrapper.body[0]
+            statement = function.body[0]
+            expression = statement.value
+        else:
+            expression = ast.parse(normalized, mode="eval").body
     except SyntaxError:
         return None
 
@@ -325,6 +336,8 @@ def _expression_type(
             return "string"
         if isinstance(node, ast.Name):
             return environment.get(node.id) or (functions or {}).get(node.id)
+        if isinstance(node, ast.Await):
+            return infer(node.value, environment)
         if isinstance(node, ast.List):
             item_types = [infer(item, environment) for item in node.elts]
             merged = _merge_types([item for item in item_types if item])
@@ -656,6 +669,7 @@ def check_types_detailed(
     function_types: dict[str, str | None] = {}
     function_parameters: dict[str, list[tuple[str, str | None]]] = {}
     function_returns: list[str | None] = []
+    async_functions: list[bool] = []
     constants: set[str] = set()
     function_depth = 0
     block_stack: list[str] = []
@@ -767,6 +781,25 @@ def check_types_detailed(
         if not parts:
             continue
         command = parts[0]
+        if (
+            async_functions
+            and async_functions[-1]
+            and command in ("wait", "open", "file", "ffi", "text")
+        ):
+            report(
+                line_number,
+                "Blocking call is not allowed inside async function.",
+                "blocking-call-in-async",
+                "warning",
+            )
+        if "await" in parts and (
+            not async_functions or not async_functions[-1]
+        ):
+            report(
+                line_number,
+                "await requires an async function context.",
+                "invalid-syntax",
+            )
         branch_blocks = {
             "elseif": "if",
             "else": "if",
@@ -866,13 +899,14 @@ def check_types_detailed(
                 narrowings[-1].update(post)
 
         if _FUNCTION.match(stripped):
+            async_functions.append(parts[0] == "async")
             function_depth += 1
             scopes.append({})
             narrowings.append({})
             exit_states.append(False)
             block_stack.append("func")
             block_info.append({"kind": "func"})
-            name_index = 3 if parts[1] == "private" else 2
+            name_index = parts.index("define") + 1
             function_name = parts[name_index]
             declarations = parts[name_index + 1:]
             return_type = None
@@ -968,6 +1002,7 @@ def check_types_detailed(
             exit_states.pop()
             function_depth -= 1
             function_returns.pop()
+            async_functions.pop()
             continue
         variables = visible_variables()
 

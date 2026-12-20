@@ -520,6 +520,75 @@ explicit type arguments in `func call`; runtime inference is limited to
 annotated parameters. Typed function annotations enforce parameter and return
 values; typed function references can be used by `map` and `filter`.
 
+### Initial async functions
+
+The first async slice adds `async func` declarations and `await` expressions:
+
+```hl
+async func define load_value -> int
+    return 42
+endfunc
+
+async func define caller -> int
+    func call load_value -> task
+    define var value:int = await task
+    return value
+endfunc
+```
+
+An async function call creates an `AsyncTask`. `await` is valid only inside
+another async function and resolves the task's value, or re-raises the task's
+error. The initial runtime executes async function bodies eagerly and does not
+yet provide asynchronous I/O. The scheduler is single-threaded and uses FIFO
+creation order; it does not interleave eager task bodies.
+
+Use `spawn` to register a task in the scheduler, `cancel` to cancel a task or
+token, and `task group create` with `failfast` or `aggregate` to structure
+task lifetimes:
+
+```hl
+task group create aggregate -> group
+spawn load_value -> first
+task group spawn group load_value -> second
+task group wait group -> values
+task group cancel group
+```
+
+`task group wait` returns all values in task creation order. A fail-fast group
+cancels remaining tasks and raises the first error. An aggregate group waits
+for every task and raises `TaskGroupError` containing all errors.
+
+Cancellation tokens are first-class values. `cancel create -> token`,
+`cancel token`, `cancel check token`, and
+`cancel is_cancelled token -> destination` create, request, check, and inspect
+cancellation. Await points and loop boundaries check the current task's
+cancellation token.
+
+The checker warns about blocking `wait`, `open`, `file`, `ffi`, and `text`
+commands inside async functions; use an async API when one is available.
+
+Channels are first-class values. `channel create unbounded -> channel` and
+`channel create bounded <capacity> -> channel` create channels. `channel send`
+and `channel receive` transfer values; bounded sends raise `ChannelFullError`
+when the buffer is full. `channel close` closes a channel.
+
+`select channel <channel> [cancel <token>] [timeout <seconds>] -> destination`
+returns a dictionary with `kind=channel` and `value`, `kind=cancelled`, or
+`kind=timeout`. With no timeout, an empty channel is a nonblocking error;
+with a timeout, select waits until a value arrives or the deadline expires.
+
+`deadline create <seconds> -> deadline`, `deadline remaining`, and
+`deadline expired` provide first-class deadlines. `timeout create`,
+`timeout remaining`, and `timeout expired` provide the equivalent
+first-class timeout value. The scheduler and deadlines use the runtime clock,
+so tests can inject a virtual clock.
+
+Async task captures are reference-based, as with closures. Shared mutable
+collections and records therefore remain shared between tasks; the FIFO
+scheduler makes creation order deterministic, but code must not depend on
+parallel execution. An unawaited task error is raised at program exit. Resource
+cleanup and `defer` still run on task completion, failure, and cancellation.
+
 ## Records
 
 Define a named record type, then construct a value positionally, by field name,
@@ -886,8 +955,10 @@ trusted libraries. See the [C ABI guide](features/c-abi.md).
   chaining, null-coalescing, and `*`/`**` unpacking. Static inference is
   conservative, and dynamic values may evade static diagnostics while remaining
   subject to runtime checks.
-- There is no project build command, record inheritance, or asynchronous
-  runtime. An experimental hybrid bytecode VM is available behind the engine
+- There is no project build command or record inheritance. The initial
+  asynchronous slice provides eager `async func`/`await` tasks only; a
+  scheduler, cancellation, channels, and async I/O remain deferred. An
+  experimental hybrid bytecode VM is available behind the engine
   switch while the interpreter remains the reference and fallback; unsupported
   regions delegate to the interpreter. User-defined generics, record methods,
   code-running constructors, generators, and defer blocks remain implemented by
@@ -922,8 +993,9 @@ The 1.4 design remained interpreter-only. YubaLANG 1.5 adds an experimental
 hybrid bytecode engine and validation-first cache behind an engine switch while
 keeping the optimized interpreter as the reference implementation; benchmark
 gates and differential tests govern it. Concurrency and asynchronous execution
-remain deferred until cancellation, error propagation, scheduling, and
-shared-state rules are designed. Records gained field defaults and named
+begin with eager async functions and await expressions; scheduling,
+cancellation, error propagation, and shared-state rules remain under active
+design. Records gained field defaults and named
 construction, methods, and code-running constructors; inheritance remains
 outside 1.4.
 The current package workflow does not build generated code or native

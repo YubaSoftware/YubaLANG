@@ -1,8 +1,16 @@
 import ast
 import operator
+import time
 from typing import Any, Callable
 
 from . import arith, iteration, string_builtins, utilities
+from .async_runtime import (
+    CancellationToken,
+    Channel,
+    ChannelEmptyError,
+    Deadline,
+    TaskGroup,
+)
 from .collection_commands import execute_collection_command
 from .conversion import convert_value, parse_value
 from .enums import execute_enum_command, execute_type_command
@@ -714,6 +722,220 @@ def _command_utility(
     _execute_utility_command(parts, runtime)
 
 
+def _command_async(
+    parts: list[str],
+    runtime: Runtime,
+    invoke_function: Callable[[str, list[Any]], Any],
+    source_name: str,
+) -> None:
+    command = parts[0]
+
+    def assign(name: str, value: Any) -> None:
+        existing = runtime.get_var(name)
+        if existing is None:
+            runtime.define_var(name, Runtime.type_name(value), value)
+        else:
+            runtime.assign_var(name, value)
+
+    if command == "spawn":
+        if len(parts) < 4 or parts[-2] != "->":
+            raise SyntaxError("Usage: spawn <function> [arguments] -> <destination>")
+        name = parts[1]
+        arguments = [resolve(value, runtime) for value in parts[2:-2]]
+        result = invoke_function(name, arguments)
+        if not hasattr(result, "resolve"):
+            raise TypeError("spawn requires an async function.")
+        assign(parts[-1], result)
+        return
+
+    if command == "cancel":
+        if len(parts) == 4 and parts[1] == "create" and parts[2] == "->":
+            assign(parts[3], CancellationToken())
+            return
+        if len(parts) == 2:
+            runtime.require_var(parts[1])["value"].cancel()
+            return
+        if len(parts) == 3 and parts[1] == "check":
+            runtime.require_var(parts[2])["value"].check()
+            return
+        if len(parts) == 5 and parts[1] == "is_cancelled" and parts[3] == "->":
+            token = runtime.require_var(parts[2])["value"]
+            assign(parts[4], token.cancelled)
+            return
+        raise SyntaxError(
+            "Usage: cancel create -> <destination> | cancel <token> | "
+            "cancel check <token> | cancel is_cancelled <token> -> <destination>"
+        )
+
+    if command == "channel":
+        if len(parts) >= 4 and parts[1] == "create":
+            mode = parts[2]
+            capacity = None
+            if mode == "bounded":
+                if len(parts) != 6 or parts[4] != "->":
+                    raise SyntaxError(
+                        "Usage: channel create bounded <capacity> -> <destination>"
+                    )
+                capacity = int(resolve(parts[3], runtime))
+                if capacity < 1:
+                    raise ValueError("Channel capacity must be positive.")
+                target = parts[5]
+            elif mode == "unbounded":
+                if len(parts) != 5 or parts[3] != "->":
+                    raise SyntaxError(
+                        "Usage: channel create unbounded -> <destination>"
+                    )
+                target = parts[4]
+            else:
+                raise ValueError("Channel mode must be bounded or unbounded.")
+            assign(target, Channel(capacity))
+            return
+        if len(parts) == 4 and parts[1] == "send":
+            runtime.require_var(parts[2])["value"].send(resolve(parts[3], runtime))
+            return
+        if len(parts) == 5 and parts[1] == "receive" and parts[3] == "->":
+            value = runtime.require_var(parts[2])["value"].receive()
+            assign(parts[4], value)
+            return
+        if len(parts) == 3 and parts[1] == "close":
+            runtime.require_var(parts[2])["value"].close()
+            return
+        raise SyntaxError(
+            "Usage: channel create bounded|unbounded ... | channel send "
+            "<channel> <value> | channel receive <channel> -> <destination>"
+        )
+
+    if command == "task":
+        if len(parts) >= 5 and parts[1] == "group" and parts[2] == "create":
+            mode = parts[3]
+            if mode not in ("failfast", "aggregate"):
+                raise ValueError("Task group mode must be failfast or aggregate.")
+            if len(parts) != 6 or parts[4] != "->":
+                raise SyntaxError(
+                    "Usage: task group create failfast|aggregate -> <destination>"
+                )
+            assign(parts[5], TaskGroup(mode))
+            return
+        if len(parts) >= 7 and parts[1] == "group" and parts[2] == "spawn":
+            group = runtime.require_var(parts[3])["value"]
+            if not isinstance(group, TaskGroup):
+                raise TypeError("Expected a task group.")
+            name = parts[4]
+            arguments = [resolve(value, runtime) for value in parts[5:-2]]
+            result = invoke_function(name, arguments)
+            if not hasattr(result, "resolve"):
+                raise TypeError("task group spawn requires an async function.")
+            group.add(result)
+            assign(parts[-1], result)
+            return
+        if len(parts) == 6 and parts[1] == "group" and parts[2] == "wait":
+            group = runtime.require_var(parts[3])["value"]
+            assign(parts[5], group.wait())
+            return
+        if len(parts) == 4 and parts[1] == "group" and parts[2] == "cancel":
+            runtime.require_var(parts[3])["value"].cancel()
+            return
+        raise SyntaxError(
+            "Usage: task group create ... | task group spawn ... | "
+            "task group wait ... | task group cancel ..."
+        )
+
+    if command == "deadline":
+        if len(parts) == 5 and parts[1] == "create" and parts[3] == "->":
+            seconds = float(resolve(parts[2], runtime))
+            if seconds < 0:
+                raise ValueError("Deadline seconds must not be negative.")
+            assign(parts[4], Deadline(seconds, runtime.clock))
+            return
+        if len(parts) == 5 and parts[1] == "remaining" and parts[3] == "->":
+            assign(parts[4], runtime.require_var(parts[2])["value"].remaining())
+            return
+        if len(parts) == 5 and parts[1] == "expired" and parts[3] == "->":
+            assign(parts[4], runtime.require_var(parts[2])["value"].expired())
+            return
+        raise SyntaxError(
+            "Usage: deadline create <seconds> -> <destination> | "
+            "deadline remaining|expired <deadline> -> <destination>"
+        )
+
+    if command == "timeout":
+        if len(parts) == 5 and parts[1] == "create" and parts[3] == "->":
+            seconds = float(resolve(parts[2], runtime))
+            if seconds < 0:
+                raise ValueError("Timeout seconds must not be negative.")
+            assign(parts[4], Deadline(seconds, runtime.clock))
+            return
+        if len(parts) == 5 and parts[1] == "remaining" and parts[3] == "->":
+            assign(parts[4], runtime.require_var(parts[2])["value"].remaining())
+            return
+        if len(parts) == 5 and parts[1] == "expired" and parts[3] == "->":
+            assign(parts[4], runtime.require_var(parts[2])["value"].expired())
+            return
+        raise SyntaxError(
+            "Usage: timeout create <seconds> -> <destination> | "
+            "timeout remaining|expired <timeout> -> <destination>"
+        )
+
+    if command == "select":
+        if (
+            len(parts) < 5
+            or parts[1] != "channel"
+            or parts[-2] != "->"
+        ):
+            raise SyntaxError(
+                "Usage: select channel <channel> [cancel <token>] "
+                "[timeout <seconds>] -> <destination>"
+            )
+        channel = runtime.require_var(parts[2])["value"]
+        cancellation = None
+        timeout = None
+        index = 3
+        while index < len(parts) - 2:
+            if parts[index] == "cancel":
+                cancellation = runtime.require_var(parts[index + 1])["value"]
+                index += 2
+            elif parts[index] == "timeout":
+                timeout = float(resolve(parts[index + 1], runtime))
+                index += 2
+            else:
+                raise SyntaxError("select supports cancel and timeout options.")
+        if cancellation is not None and cancellation.cancelled:
+            assign(parts[-1], {"kind": "cancelled"})
+            return
+        try:
+            value = channel.receive()
+        except ChannelEmptyError:
+            if timeout is not None and timeout > 0:
+                deadline = Deadline(timeout, runtime.clock)
+                while not deadline.expired():
+                    if cancellation is not None and cancellation.cancelled:
+                        assign(parts[-1], {"kind": "cancelled"})
+                        return
+                    time.sleep(min(0.001, deadline.remaining()))
+                    try:
+                        value = channel.receive()
+                        break
+                    except ChannelEmptyError:
+                        continue
+                else:
+                    assign(parts[-1], {"kind": "timeout"})
+                    return
+            elif timeout is not None:
+                assign(parts[-1], {"kind": "timeout"})
+                return
+            if timeout is not None and timeout <= 0:
+                assign(parts[-1], {"kind": "timeout"})
+                return
+            if cancellation is not None and cancellation.cancelled:
+                assign(parts[-1], {"kind": "cancelled"})
+                return
+            raise
+        assign(parts[-1], {"kind": "channel", "value": value})
+        return
+
+    raise SyntaxError(f"Unknown async command: {command}")
+
+
 _COMMAND_HANDLERS: dict[str, Callable[..., None]] = {
     "set": _command_set,
     "ffi": _command_ffi,
@@ -761,6 +983,13 @@ _COMMAND_HANDLERS: dict[str, Callable[..., None]] = {
     "len": _command_utility,
     "vars": _command_utility,
     "wait": _command_utility,
+    "spawn": _command_async,
+    "cancel": _command_async,
+    "channel": _command_async,
+    "task": _command_async,
+    "deadline": _command_async,
+    "timeout": _command_async,
+    "select": _command_async,
 }
 
 def _execute_attribute_command(parts: list[str], runtime: Runtime) -> None:

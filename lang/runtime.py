@@ -8,6 +8,14 @@ import time
 from typing import Any, Callable, Iterator, Protocol
 from weakref import WeakValueDictionary
 
+from .async_runtime import (
+    AsyncScheduler,
+    AsyncTask,
+    CancellationToken,
+    Channel,
+    Deadline,
+    TaskGroup,
+)
 from .type_system import FunctionReference, TypeSpec, format_type, is_known_type, parse_type
 
 
@@ -127,6 +135,7 @@ class UserFunction:
     type_parameters: tuple[str, ...] = field(default_factory=tuple)
     is_generator: bool = False
     parameter_type_slots: tuple[str | None, ...] | None = None
+    is_async: bool = False
 
 
 @dataclass
@@ -148,6 +157,13 @@ class GeneratorValue:
 
     def close(self) -> None:
         self.index = len(self.values)
+
+
+TYPES["AsyncTask"] = AsyncTask
+TYPES["CancellationToken"] = CancellationToken
+TYPES["Channel"] = Channel
+TYPES["Deadline"] = Deadline
+TYPES["TaskGroup"] = TaskGroup
 
 
 @dataclass
@@ -188,6 +204,10 @@ class Runtime:
     current_namespaces: list[str] = field(default_factory=list)
     function_scope_starts: list[int] = field(default_factory=list)
     function_call_depth: int = 0
+    async_context_depth: int = 0
+    async_cancellation_stack: list[CancellationToken] = field(default_factory=list)
+    async_scheduler: AsyncScheduler = field(default_factory=AsyncScheduler)
+    async_tasks: list[AsyncTask] = field(default_factory=list)
     open_files: list[IOBase] = field(default_factory=list)
     resources: list[Any] = field(default_factory=list)
     _closed_resource_ids: set[int] = field(default_factory=set, repr=False)
