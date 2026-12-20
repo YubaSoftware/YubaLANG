@@ -30,6 +30,7 @@ active 1.5 plan is the [1.5 checklist](../todo.md) and
 - [Modules and packages](#modules-and-packages)
 - [Standard library](#standard-library)
 - [Developer tools](#developer-tools)
+  - [Bytecode engine and cache](#bytecode-engine-and-cache)
 - [Language server](#language-server)
 - [Native C interface](#native-c-interface)
 - [Runtime behavior and limitations](#runtime-behavior-and-limitations)
@@ -48,6 +49,7 @@ When running from a source checkout, use `py -3 YubaLANG.py` instead of
 | Command | Purpose |
 | --- | --- |
 | `YubaLANG <file.yl>` | Execute a YubaLANG source file. |
+| `YubaLANG [--engine=auto\|interpreter\|bytecode] <file.yl>` | Execute with the experimental bytecode engine or reference interpreter. |
 | `YubaLANG run [project-directory] [-- arguments...]` | Execute the manifest entry point. |
 | `YubaLANG repl [--debug]` | Start an interactive interpreter session. |
 | `YubaLANG init [directory]` | Create a minimal runnable project. |
@@ -63,6 +65,12 @@ When running from a source checkout, use `py -3 YubaLANG.py` instead of
 
 Global `--color=auto|always|never` and `--no-color` flags control diagnostics
 and reports. `NO_COLOR` disables color in `auto` mode; `FORCE_COLOR` enables it.
+The leading `--engine=auto|interpreter|bytecode` (or `--engine <value>`) option
+and `YUBALANG_ENGINE` environment variable choose the execution engine; see
+[bytecode engine and cache](tools/bytecode.md). Invalid engine values exit with
+status `2`. `auto` is the default and keeps short or no-loop scripts on the
+interpreter while using the VM where loops amortize compilation; `interpreter`
+forces the reference path for debugging.
 
 The [installation guide](setup/install.md) documents supported release platforms,
 installers, executable distribution, and its smoke-test coverage for project
@@ -790,6 +798,21 @@ indentation to four spaces, preserves statement text and comments, and
 requires valid quoting and matched block structure. See the
 [formatter guide](tools/formatter.md).
 
+### Bytecode engine and cache
+
+The experimental VM in `lang/bytecode.py` compiles validated commands and
+expressions to a versioned JSON-described instruction format with source maps
+and executes them with authoritative runtime checks. Lowering reuses the
+existing tokenizer, validators, and parsed trees; unsupported regions delegate
+to the reference interpreter through `RAW_LINES`/`EVAL_SOURCE`, and compile
+failures fall back to the interpreter. `--engine`, `YUBALANG_ENGINE`, and the
+`engine=` API options select `auto`, `interpreter`, or `bytecode`. The
+validation-first per-user cache stores derived JSON artifacts keyed by source
+hash and version fields, ignores corrupt/stale/mismatched entries, writes
+atomically, and is not a package installation or code-distribution mechanism.
+See the [bytecode engine and cache guide](tools/bytecode.md) for the format,
+selection rules, cache trust model, and fallback behavior.
+
 ### Benchmarks
 
 `py -3 tools\benchmark.py` measures process startup, interpreter time, traced
@@ -797,13 +820,13 @@ Python allocations, synthetic function/arithmetic/collection workloads, and
 runnable example workloads. `--runs` and `--iterations` adjust samples and
 workload size; `--json` selects machine-readable output. Traced allocations
 are not process RSS. The [runtime performance report](tools/performance.md)
-records the 1.4 baseline and the 1.5 interpreter-speed results; the
-[profiling guide](tools/profiling.md) explains how to use the benchmark and
-Python's built-in profiler to find the next bottleneck. The Milestone 1
-optimizations cache parsing and type information, intern names, use typed
-assignment/arithmetic/comparison and lazy mutation-validation fast paths, cache
-import metadata, and remove avoidable standard-library copies while preserving
-diagnostics and error locations.
+records the 1.4 baseline, the 1.5 interpreter-speed results, and the 1.5
+bytecode-engine comparison; the [profiling guide](tools/profiling.md) explains
+how to use the benchmark and Python's built-in profiler to find the next
+bottleneck. The Milestone 1 optimizations cache parsing and type information,
+intern names, use typed assignment/arithmetic/comparison and lazy
+mutation-validation fast paths, cache import metadata, and remove avoidable
+standard-library copies while preserving diagnostics and error locations.
 
 ## Language server
 
@@ -858,9 +881,12 @@ trusted libraries. See the [C ABI guide](features/c-abi.md).
   chaining, null-coalescing, and `*`/`**` unpacking. Static inference is
   conservative, and dynamic values may evade static diagnostics while remaining
   subject to runtime checks.
-- There is no bytecode compiler, project build command, record inheritance,
-  or asynchronous runtime. User-defined generics, record methods, code-running
-  constructors, generators, and defer blocks are implemented by the interpreter.
+- There is no project build command, record inheritance, or asynchronous
+  runtime. An experimental hybrid bytecode VM is available behind the engine
+  switch while the interpreter remains the reference and fallback; unsupported
+  regions delegate to the interpreter. User-defined generics, record methods,
+  code-running constructors, generators, and defer blocks remain implemented by
+  the interpreter.
 - Resources registered with the runtime, including file iterators and the
   resources behind standard-library handles, are closed deterministically in
   reverse order. Use `close` for a file or iterator and the module's close
@@ -887,12 +913,14 @@ Language and runtime changes follow these rules:
 - Changes to the YubaLANG/YubaPKG boundary must update the compatibility
   matrix and include cross-tool integration coverage.
 
-The 1.4 design remains interpreter-only: the measured workloads do not show
-that a bytecode target is needed, and distribution is handled by standalone
-executables. Concurrency and asynchronous execution remain deferred until
-cancellation, error propagation, scheduling, and shared-state rules are
-designed. Records gained field defaults and named construction, methods, and
-code-running constructors; inheritance remains outside 1.4.
+The 1.4 design remained interpreter-only. YubaLANG 1.5 adds an experimental
+hybrid bytecode engine and validation-first cache behind an engine switch while
+keeping the optimized interpreter as the reference implementation; benchmark
+gates and differential tests govern it. Concurrency and asynchronous execution
+remain deferred until cancellation, error propagation, scheduling, and
+shared-state rules are designed. Records gained field defaults and named
+construction, methods, and code-running constructors; inheritance remains
+outside 1.4.
 The current package workflow does not build generated code or native
 dependencies into application bundles; that scope remains gated on concrete
 distribution needs. The C ABI remains the only native extension boundary; no

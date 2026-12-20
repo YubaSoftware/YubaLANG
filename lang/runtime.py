@@ -2,6 +2,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from io import IOBase
 from pathlib import Path
+import os
 import random
 import time
 from typing import Any, Callable, Iterator, Protocol
@@ -107,6 +108,10 @@ class CoverageHook(Protocol):
         ...
 
 
+def _default_engine() -> str:
+    return os.environ.get("YUBALANG_ENGINE", "auto")
+
+
 @dataclass
 class UserFunction:
     parameters: list[str]
@@ -209,8 +214,14 @@ class Runtime:
     module_file_cache: dict[tuple[str, str], Path] = field(
         default_factory=dict, repr=False
     )
+    engine: str = field(default_factory=_default_engine)
 
     def __post_init__(self) -> None:
+        if self.engine not in ("auto", "interpreter", "bytecode"):
+            raise ValueError(
+                f"Unknown engine '{self.engine}'. "
+                "Expected auto, interpreter, or bytecode."
+            )
         for name in (
             "max_call_depth",
             "max_collection_size",

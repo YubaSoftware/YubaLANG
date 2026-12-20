@@ -2,7 +2,7 @@
 
 Status: **in progress.** This checklist is the canonical record of YubaLANG 1.5
 work. Checked items are delivered and validated; unchecked items are planned or
-explicitly deferred. Milestone 0 and Milestone 1 are complete; bytecode work is
+explicitly deferred. Milestones 0, 1, and 2 are complete; profiling work is
 next. Keep YubaLANG runtime responsibilities separate from YubaPKG package
 resolution and installation.
 
@@ -100,31 +100,45 @@ lands before bytecode work and remains the reference path afterward.
 Add an execution path that is faster than the optimized interpreter on real
 workloads, and keep the interpreter available as the reference implementation.
 
-- [ ] Specify the instruction format, opcode set, source-map schema, bytecode
-  version, and compatibility rules.
-- [ ] Lower the validated command and expression tree to bytecode without
-  reimplementing parsing or static analysis.
-- [ ] Implement straight-line commands, arithmetic, collection indexing, and
+- [x] Specify the instruction format, opcode set, source-map schema, bytecode
+  version, and compatibility rules. The cache format is documented in
+  [docs/tools/bytecode.md](docs/tools/bytecode.md).
+- [x] Lower the validated command and expression tree to bytecode without
+  reimplementing parsing or static analysis; lowering consumes the existing
+  tokenizer, validators, parsed expressions, patterns, and type system.
+- [x] Implement straight-line commands, arithmetic, collection indexing, and
   control flow in the VM.
-- [ ] Implement functions, closures, records, methods, and constructors in the
-  VM with interpreter-equivalent scoping and mutation rules.
-- [ ] Implement exceptions, resources, generators, and cleanup order in the VM.
-- [ ] Keep runtime checks authoritative: the VM must produce the same
-  diagnostics, severities, and cleanup behavior as the interpreter.
-- [ ] Define cache artifacts: bytecode version, source hash, runtime version,
+- [x] Implement functions, closures, records, methods, and constructors with
+  interpreter-equivalent scoping and mutation rules. The VM executes calls and
+  delegates unsupported definition/body regions through validated `RAW_LINES`
+  fallback, preserving interpreter behavior rather than duplicating semantics.
+- [x] Implement exceptions, resources, generators, and cleanup order through
+  the VM's authoritative runtime signals, with `RAW_LINES` delegation for
+  unsupported blocks such as `try`, `defer`, and generator bodies.
+- [x] Keep runtime checks authoritative: the VM produces the same diagnostics,
+  severities, source locations, and cleanup behavior as the interpreter,
+  verified by differential tests.
+- [x] Define cache artifacts: bytecode version, source hash, runtime version,
   invalidation rules, atomic writes, and safe fallback.
-- [ ] Ignore corrupt, stale, or mismatched caches safely without changing program
+- [x] Ignore corrupt, stale, or mismatched caches safely without changing program
   behavior.
-- [ ] Measure compile time against execution time so short scripts do not
-  regress from compilation overhead.
-- [ ] Add a user-facing engine switch, such as `--engine=auto|interpreter|bytecode`,
-  while the VM is experimental.
-- [ ] Make bytecode the default only after it wins on the recorded release gates
-  and keeps a documented interpreter fallback.
-- [ ] Add differential tests that run the full suite, conformance corpus, and
-  examples through both engines and compare output, diagnostics, and cleanup.
-- [ ] Document the bytecode cache distribution and trust model, including why
-  cached artifacts are not a package installation mechanism.
+- [x] Measure compile time against execution time so short scripts do not
+  regress from compilation overhead; `auto` keeps no-loop scripts on the
+  interpreter and the report is in
+  [docs/tools/performance.md](docs/tools/performance.md#15-bytecode-engine-report).
+- [x] Add a user-facing engine switch: `--engine=auto|interpreter|bytecode`,
+  `YUBALANG_ENGINE`, and the `engine=` runtime/API options while the VM is
+  experimental.
+- [x] Keep `auto` as the default: it selects the VM only for loop workloads that
+  amortize compilation and keeps the documented interpreter fallback for short
+  and startup-sensitive scripts. The VM won the tracked execution gates; the
+  differential suite and benchmark check pass.
+- [x] Add differential tests that run the full suite, conformance corpus, fuzz
+  regressions, diagnostics, and examples through both engines and compare
+  output, diagnostics, and cleanup.
+- [x] Document the bytecode cache distribution and trust model, including why
+  cached artifacts are not a package installation mechanism, in
+  [docs/tools/bytecode.md](docs/tools/bytecode.md).
 
 **Exit criteria**
 

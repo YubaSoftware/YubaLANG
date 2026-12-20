@@ -40,6 +40,37 @@ from .syntax import tokenize_line
 from .type_system import FunctionReference, format_type, parse_type
 
 
+_ENGINES = ("auto", "interpreter", "bytecode")
+
+
+def _validate_engine(engine: str) -> str:
+    if engine not in _ENGINES:
+        raise ValueError(
+            f"Unknown engine '{engine}'. Expected auto, interpreter, or bytecode."
+        )
+    return engine
+
+
+def _should_use_bytecode(lines: list[str]) -> bool:
+    """Cheap auto heuristic kept import-light for short scripts.
+
+    This mirrors ``lang.bytecode.should_use_bytecode``; keeping it here avoids
+    importing the bytecode module (and its JSON/hash helpers) when an
+    ``auto`` program has no loop to amortize compilation.
+    """
+    executable = [
+        line.strip()
+        for line in lines
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    if len(executable) < 2:
+        return False
+    return any(
+        line.startswith(("loop for ", "loop while "))
+        for line in executable
+    )
+
+
 class ReturnException(Exception):
     def __init__(self, value: Any = None, has_value: bool = False) -> None:
         super().__init__()
@@ -107,9 +138,12 @@ def interpret(
     line: str,
     runtime: Runtime | None = None,
     source_name: str = "<memory>",
+    engine: str | None = None,
 ) -> None:
     runtime = runtime or Runtime()
-    _execute_parts(_split(line.strip()), runtime, source_name)
+    if engine is not None:
+        runtime.engine = _validate_engine(engine)
+    execute_lines([line], runtime, source_name)
 
 
 def _invoke_function(
@@ -645,7 +679,7 @@ def _execute_try_block(
         try:
             try_lines, try_numbers = sections["try"]
             with runtime.scope():
-                execute_lines(
+                _execute_lines_reference(
                     try_lines, runtime, source_name, try_numbers, namespace
                 )
         except RuntimeErrorSignal as error_signal:
@@ -674,7 +708,7 @@ def _execute_try_block(
             with runtime.scope():
                 if catch_name is not None and catch_name != "_":
                     runtime.define_var(catch_name, "dict", caught_value)
-                execute_lines(
+                _execute_lines_reference(
                     sections["catch"][0], runtime, source_name,
                     sections["catch"][1], namespace,
                 )
@@ -683,7 +717,7 @@ def _execute_try_block(
         finally_lines, finally_numbers = sections["finally"]
         if finally_lines:
             with runtime.scope():
-                execute_lines(
+                _execute_lines_reference(
                     finally_lines, runtime, source_name, finally_numbers, namespace
                 )
     return index
@@ -760,7 +794,7 @@ def _execute_match_block(
             with runtime.scope():
                 for name, value in bindings.items():
                     runtime.define_var(name, _type_of(value), value)
-                execute_lines(
+                _execute_lines_reference(
                     body, runtime, source_name, body_line_numbers, namespace
                 )
             return index
@@ -815,13 +849,19 @@ _LINE_SPECIAL_COMMANDS = frozenset(
 )
 
 
-def execute_lines(
+def _execute_lines_reference(
     lines: list[str],
     runtime: Runtime | None = None,
     source_name: str = "<memory>",
     line_numbers: list[int] | None = None,
     namespace: str | None = None,
 ) -> None:
+    """Authoritative tree-walking interpreter path.
+
+    The bytecode VM calls this function for source regions it intentionally
+    leaves uncompiled (definitions, try/finally, match, and unusual commands)
+    so those features always keep their exact interpreter semantics.
+    """
     runtime = runtime or Runtime()
     _collect_record_type_names(lines, runtime)
     if runtime.function_invoker is None:
@@ -905,7 +945,7 @@ def execute_lines(
                     source_name=source_name,
                     namespace=namespace,
                 ):
-                    execute_lines(
+                    _execute_lines_reference(
                         deferred_body,
                         runtime,
                         source_name,
@@ -1075,7 +1115,7 @@ def execute_lines(
                             if record_branch is not None:
                                 record_branch(source_name, branch_line)
                         with runtime.scope():
-                            execute_lines(
+                            _execute_lines_reference(
                                 body, runtime, source_name,
                                 body_line_numbers, namespace
                             )
@@ -1397,7 +1437,7 @@ def execute_lines(
                             for value in iterator:
                                 try:
                                     _bind_loop_pattern(runtime, target, value)
-                                    execute_lines(
+                                    _execute_lines_reference(
                                         body, runtime, source_name,
                                         body_line_numbers, namespace
                                     )
@@ -1414,7 +1454,7 @@ def execute_lines(
                         with runtime.scope():
                             for _ in range(count):
                                 try:
-                                    execute_lines(
+                                    _execute_lines_reference(
                                         body, runtime, source_name,
                                         body_line_numbers, namespace
                                     )
@@ -1426,7 +1466,7 @@ def execute_lines(
                     with runtime.scope():
                         while evaluate_condition(condition, runtime):
                             try:
-                                execute_lines(
+                                _execute_lines_reference(
                                     body, runtime, source_name,
                                     body_line_numbers, namespace
                                 )
@@ -1457,15 +1497,63 @@ def execute_lines(
         index += 1
 
 
+def execute_lines(
+    lines: list[str],
+    runtime: Runtime | None = None,
+    source_name: str = "<memory>",
+    line_numbers: list[int] | None = None,
+    namespace: str | None = None,
+    engine: str | None = None,
+) -> None:
+    """Execute source lines through the selected engine.
+
+    ``engine`` overrides ``runtime.engine`` for this runtime when supplied.
+    The bytecode engine falls back to the authoritative interpreter whenever a
+    program cannot be compiled, so callers never need a separate fallback path.
+    """
+    runtime = runtime or Runtime()
+    if engine is not None:
+        runtime.engine = _validate_engine(engine)
+    else:
+        runtime.engine = _validate_engine(runtime.engine)
+    _collect_record_type_names(lines, runtime)
+    if runtime.function_invoker is None:
+        runtime.function_invoker = (
+            lambda name, arguments, keyword_arguments: _invoke_function(
+                name, arguments, runtime, keyword_arguments
+            )
+        )
+    if line_numbers is None:
+        line_numbers = list(range(1, len(lines) + 1))
+    if len(line_numbers) != len(lines):
+        raise ValueError("Source line mapping must match the number of program lines.")
+
+    selected = runtime.engine
+    if selected == "auto":
+        selected = "bytecode" if _should_use_bytecode(lines) else "interpreter"
+    if selected == "bytecode":
+        from .bytecode import execute_lines_bytecode
+
+        if execute_lines_bytecode(
+            list(lines), runtime, source_name, list(line_numbers), namespace
+        ):
+            return
+    _execute_lines_reference(lines, runtime, source_name, line_numbers, namespace)
+
+
 def run_file(
     filename: str,
     program_args: list[str] | None = None,
     runtime: Runtime | None = None,
     debugger: Any = None,
+    engine: str | None = None,
 ) -> Runtime:
     with open(filename, "r", encoding="utf-8-sig") as source_file:
         lines = source_file.readlines()
-    runtime = runtime or Runtime()
+    if runtime is None:
+        runtime = Runtime(engine=engine) if engine is not None else Runtime()
+    elif engine is not None:
+        runtime.engine = _validate_engine(engine)
     runtime.program_args = list(program_args or [])
     resolved_source = Path(filename).resolve()
     runtime.project_root = find_project_root(resolved_source)

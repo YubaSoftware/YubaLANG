@@ -240,3 +240,51 @@ suite plus the benchmark regression check (`--check`) validates that the
 optimizations preserve behavior and diagnostics.
 
 See the [profiling guide](profiling.md) for finding the next bottleneck.
+
+## 1.5 bytecode-engine report
+
+Milestone 2 adds the experimental VM and cache described in the
+[bytecode engine guide](bytecode.md). The same benchmark harness compares the
+engines by setting `YUBALANG_ENGINE` and disabling the on-disk cache so
+compilation is measured directly:
+
+```powershell
+$env:YUBALANG_NO_BYTECODE_CACHE = "1"
+$env:YUBALANG_ENGINE = "interpreter"
+py -3 tools\benchmark.py --runs 3 --iterations 500 --check --json
+$env:YUBALANG_ENGINE = "bytecode"
+py -3 tools\benchmark.py --runs 3 --iterations 500 --check --json
+$env:YUBALANG_ENGINE = "auto"
+py -3 tools\benchmark.py --runs 3 --iterations 500 --check --json
+```
+
+On the same Windows 11 / Python 3.14.0 host as the reference report, the
+median in-process execution times were:
+
+| Workload | Interpreter | Bytecode forced | Change | Auto | Auto change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Function calls | 9.798 ms | 7.547 ms | -23.0% | 8.370 ms | -14.6% |
+| Loops | 13.869 ms | 5.145 ms | -62.9% | 4.635 ms | -66.6% |
+| Arithmetic | 36.088 ms | 10.010 ms | -72.3% | 8.648 ms | -76.0% |
+| Collection construction | 11.896 ms | 9.031 ms | -24.1% | 8.646 ms | -27.3% |
+| Collection iteration | 15.594 ms | 4.310 ms | -72.4% | 5.960 ms | -61.8% |
+| Record access | 16.300 ms | 6.075 ms | -62.7% | 7.133 ms | -56.2% |
+| Record methods | 33.950 ms | 16.845 ms | -50.4% | 18.731 ms | -44.8% |
+| String building | 15.254 ms | 4.805 ms | -68.5% | 4.599 ms | -69.9% |
+| Module loading | 12.539 ms | 13.815 ms | +10.2% | 12.827 ms | +2.3% |
+| Project | 14.323 ms | 12.729 ms | -11.1% | 14.053 ms | -1.9% |
+| Example functions | 2.376 ms | 2.237 ms | -5.8% | 1.417 ms | -40.4% |
+| Example collections | 1.951 ms | 1.576 ms | -19.2% | 1.805 ms | -7.5% |
+
+The gated CI regression check passed for all three engine settings
+(`threshold_failures` was empty). The VM wins decisively on the tracked
+loop-heavy workloads, which are the workloads that amortize compilation. The
+small module-loading and single-run example measurements are close to host
+noise; the `auto` heuristic keeps no-loop scripts on the interpreter so they do
+not pay compilation cost, while forcing `bytecode` on a very small or no-loop
+program can add compile overhead. Process-level medians are also noisy at this
+sample size, which is why startup-sensitive scripts stay on the interpreter in
+`auto` and the bytecode engine is not the sole default. Individual numbers are
+representative rather than exact; the durable gates are the passing `--check`
+run and the differential tests comparing both engines on the full suite,
+conformance cases, examples, diagnostics, and cleanup.

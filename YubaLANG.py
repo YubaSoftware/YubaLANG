@@ -1,6 +1,7 @@
 ﻿# YubaLANG Executable
 # Copyleft 🄯 2026 YubaLANG Tecnhologies\
 
+import os
 import sys
 from pathlib import Path
 
@@ -83,7 +84,9 @@ def _check_file(
     return 0
 
 
-def _run_project(path: str = ".", program_args: list[str] | None = None) -> int:
+def _run_project(
+    path: str = ".", program_args: list[str] | None = None, engine: str | None = None
+) -> int:
     from lang.interpreter import run_file
     from lang.packages import (
         PackageError,
@@ -105,7 +108,7 @@ def _run_project(path: str = ".", program_args: list[str] | None = None) -> int:
     except PackageError as error:
         print(f"run: {error}", file=sys.stderr)
         return 1
-    run_file(str(entry), program_args)
+    run_file(str(entry), program_args, engine=engine)
     return 0
 
 
@@ -222,7 +225,9 @@ def _document_path(
     return 0
 
 
-def _debug_file(filename: str, breakpoints: list[str]) -> int:
+def _debug_file(
+    filename: str, breakpoints: list[str], engine: str | None = None
+) -> int:
     from lang.debugger import Debugger
     from lang.debugger_frontend import DebuggerExit, DebuggerFrontend
     from lang.interpreter import run_file
@@ -262,7 +267,7 @@ def _debug_file(filename: str, breakpoints: list[str]) -> int:
             return 2
         debugger.add_breakpoint(line_number, source_name)
     try:
-        run_file(filename, debugger=debugger)
+        run_file(filename, debugger=debugger, engine=engine)
     except DebuggerExit:
         print("Debug session ended.", file=sys.stderr)
     except OSError as error:
@@ -277,6 +282,45 @@ def main():
         console.configure(requested_color)
     except console.ColorChoiceError as error:
         print(f"YubaLANG: {error}", file=sys.stderr)
+        sys.exit(2)
+    sys.argv = [sys.argv[0], *arguments]
+
+    engine_override: str | None = None
+    arguments = sys.argv[1:]
+    while arguments:
+        argument = arguments[0]
+        if argument == "--engine":
+            if len(arguments) < 2:
+                print(
+                    "YubaLANG: --engine requires auto, interpreter, or bytecode",
+                    file=sys.stderr,
+                )
+                sys.exit(2)
+            engine_override = arguments[1]
+            arguments = arguments[2:]
+            continue
+        if argument.startswith("--engine="):
+            engine_override = argument.split("=", 1)[1]
+            arguments = arguments[1:]
+            continue
+        break
+    if engine_override is not None and engine_override not in (
+        "auto", "interpreter", "bytecode",
+    ):
+        print(
+            "YubaLANG: --engine must be auto, interpreter, or bytecode",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+    if engine_override is not None:
+        os.environ["YUBALANG_ENGINE"] = engine_override
+    elif os.environ.get("YUBALANG_ENGINE") not in (
+        None, "auto", "interpreter", "bytecode",
+    ):
+        print(
+            "YubaLANG: YUBALANG_ENGINE must be auto, interpreter, or bytecode",
+            file=sys.stderr,
+        )
         sys.exit(2)
     sys.argv = [sys.argv[0], *arguments]
 
@@ -402,7 +446,7 @@ def main():
             )
             sys.exit(2)
         project_path = arguments[0] if arguments else "."
-        sys.exit(_run_project(project_path, program_args))
+        sys.exit(_run_project(project_path, program_args, engine=engine_override))
 
     if len(sys.argv) >= 2 and sys.argv[1] in ("package", "pkg"):
         from lang.packages import run_package_command
@@ -479,7 +523,7 @@ def main():
                 file=sys.stderr,
             )
             sys.exit(2)
-        sys.exit(_debug_file(positional[0], breakpoints))
+        sys.exit(_debug_file(positional[0], breakpoints, engine=engine_override))
 
     if len(sys.argv) >= 2 and sys.argv[1] == "fmt":
         arguments = sys.argv[2:]
@@ -620,7 +664,8 @@ def main():
 
     if len(sys.argv) < 2:
         print(
-            "Usage: py YubaLANG.py <file.yl> [arguments...] | "
+            "Usage: py YubaLANG.py [--engine=auto|interpreter|bytecode] <file.yl> "
+            "[arguments...] | "
             "run [project-directory] [-- arguments...] | repl | --lsp | "
             "init [directory] | version [--json] | "
             "doc [--format markdown|html] [--output PATH] [path] | "
@@ -637,7 +682,7 @@ def main():
 
     from lang.interpreter import run_file
 
-    run_file(filename, sys.argv[2:])
+    run_file(filename, sys.argv[2:], engine=engine_override)
 
 
 if __name__ == "__main__":
