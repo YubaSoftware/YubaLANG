@@ -145,6 +145,8 @@ def _type_of(value: Any) -> str:
 def _check_async_cancellation(runtime: Runtime) -> None:
     if runtime.async_cancellation_stack:
         runtime.async_cancellation_stack[-1].check()
+    if runtime.deadline_at is not None:
+        runtime.check_timeout()
 
 
 def _bind_loop_pattern(runtime: Runtime, node: ast.expr, value: Any) -> None:
@@ -196,6 +198,7 @@ def _invoke_async_function(
         )
     task.source_name = source_name
     task.line_number = line_number
+    task.name = name
     runtime.async_scheduler.submit(task)
     runtime.async_tasks.append(task)
     return task
@@ -975,6 +978,8 @@ def _execute_lines_reference(
             continue
 
         runtime.current_location = (source_name, statement_line)
+        if runtime.deadline_at is not None:
+            runtime.check_timeout()
         if runtime.coverage is not None:
             runtime.coverage.record(source_name, statement_line)
         if runtime.debugger is not None:
@@ -1652,9 +1657,10 @@ def execute_lines(
         selected = "bytecode" if _should_use_bytecode(lines) else "interpreter"
     if any(line.strip().startswith("async func ") for line in lines):
         selected = "interpreter"
-    if runtime.profiler is not None:
-        # Profiling uses the authoritative interpreter so every construct,
-        # including RAW_LINES regions and trace hooks, has complete attribution.
+    if runtime.profiler is not None or runtime.deadline_at is not None:
+        # Profiling and cooperative timeouts use the authoritative interpreter
+        # so every construct, including RAW_LINES regions and trace hooks,
+        # receives complete attribution or timeout checks.
         selected = "interpreter"
     if selected == "bytecode":
         from .bytecode import execute_lines_bytecode
@@ -1680,6 +1686,14 @@ def run_file(
     elif engine is not None:
         runtime.engine = _validate_engine(engine)
     runtime.program_args = list(program_args or [])
+    timeout_env = os.environ.get("YUBALANG_TEST_TIMEOUT")
+    if timeout_env and runtime.deadline_at is None:
+        try:
+            timeout_value = float(timeout_env)
+        except ValueError:
+            timeout_value = -1.0
+        if timeout_value >= 0:
+            runtime.set_timeout(timeout_value)
     resolved_source = Path(filename).resolve()
     runtime.project_root = find_project_root(resolved_source)
     runtime.project_root_cache[resolved_source] = runtime.project_root
@@ -1728,6 +1742,9 @@ def run_file(
             try:
                 runtime.close_resources()
             finally:
+                for task in runtime.async_tasks:
+                    if task.pending and not task.cancelled:
+                        task.cancel()
                 for task in runtime.async_tasks:
                     if task.error is not None and not task.awaited:
                         raise task.error

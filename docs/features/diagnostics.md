@@ -88,6 +88,7 @@ and pattern rules.
 | `http-error` | error | An HTTP request failed validation, transport, or a response bound. |
 | `process-error` | error | A subprocess failed to launch or exceeded an output bound. |
 | `timeout-error` | error | A network, process, or other blocking operation timed out. |
+| `socket-error` | error | A TCP socket connection, listener, or transfer failed. |
 | `runtime-error` | error | A fallback for runtime failures without a more specific code. |
 
 Runtime messages remain the authoritative detail. The code identifies the

@@ -11,6 +11,11 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from .async_io import (
+    http_functions as _http_functions,
+    socket_functions as _socket_functions,
+)
+from .async_runtime import AsyncTask, CancellationToken
 from .error_values import StdLibError
 from .stdlib_extra import (
     archive_functions,
@@ -39,6 +44,7 @@ STANDARD_MODULES = frozenset(
         "std.encoding",
         "std.process",
         "std.http",
+        "std.socket",
         "std.csv",
         "std.url",
         "std.hash",
@@ -149,6 +155,68 @@ def _positive_integer(value: Any, label: str, maximum: int) -> int:
     return value
 
 
+def _async_task(
+    runtime: Any,
+    name: str,
+    operation: Callable[[], Any],
+) -> AsyncTask:
+    """Wrap a validated standard-library operation in an eager async task.
+
+    Exceptions are captured on the task, matching ``async func`` semantics:
+    they surface when the task is awaited or at the unhandled-task boundary.
+    """
+    result: Any = None
+    error: Exception | None = None
+    try:
+        result = operation()
+    except Exception as raised:  # task failures are reported at await
+        error = raised
+    task = AsyncTask(
+        value=result,
+        error=error,
+        state="failed" if error is not None else "completed",
+        name=name,
+    )
+    if runtime is not None:
+        source_name, line_number = runtime.current_location
+        task.source_name = source_name
+        task.line_number = line_number
+        runtime.async_scheduler.submit(task)
+        runtime.async_tasks.append(task)
+    return task
+
+
+def _async_variant(
+    runtime: Any,
+    name: str,
+    function: Callable[..., Any],
+) -> Callable[..., AsyncTask]:
+    def invoke(*arguments: Any, **keyword_arguments: Any) -> AsyncTask:
+        return _async_task(
+            runtime,
+            name,
+            lambda: function(*arguments, **keyword_arguments),
+        )
+
+    return invoke
+
+
+def _timer_task(runtime: Any, seconds: float, name: str) -> AsyncTask:
+    duration = _finite_number(seconds, "Duration")
+    if duration < 0:
+        raise ValueError("Duration must not be negative.")
+    task = AsyncTask(name=name, state="pending")
+    if runtime is None:
+        task.state = "completed"
+        return task
+    source_name, line_number = runtime.current_location
+    task.source_name = source_name
+    task.line_number = line_number
+    runtime.async_scheduler.schedule_timer(task, duration)
+    runtime.async_tasks.append(task)
+    return task
+
+
 def _path_functions() -> dict[str, Callable[..., Any]]:
     def join(*parts: str) -> str:
         if not parts:
@@ -192,7 +260,7 @@ def _path_functions() -> dict[str, Callable[..., Any]]:
     }
 
 
-def _filesystem_functions() -> dict[str, Callable[..., Any]]:
+def _filesystem_functions(runtime: Any = None) -> dict[str, Callable[..., Any]]:
     import glob as _glob
     import tempfile
 
@@ -321,7 +389,7 @@ def _filesystem_functions() -> dict[str, Callable[..., Any]]:
     def expand(pattern: str) -> list[str]:
         return sorted(_glob.glob(_string(pattern, "Pattern")))
 
-    return {
+    functions: dict[str, Callable[..., Any]] = {
         "read_text": read_text,
         "write_text": write_text,
         "read_bytes": read_bytes,
@@ -340,9 +408,16 @@ def _filesystem_functions() -> dict[str, Callable[..., Any]]:
         "mkdir": mkdir,
         "remove_file": remove_file,
     }
+    for _name, _function in list(functions.items()):
+        functions[f"{_name}_async"] = _async_variant(
+            runtime, f"std.fs.{_name}_async", _function
+        )
+    return functions
 
 
-def _time_functions(clock: Callable[[], float]) -> dict[str, Callable[..., Any]]:
+def _time_functions(
+    clock: Callable[[], float], runtime: Any = None
+) -> dict[str, Callable[..., Any]]:
     import datetime as datetime_module
 
     def now() -> float:
@@ -370,10 +445,30 @@ def _time_functions(clock: Callable[[], float]) -> dict[str, Callable[..., Any]]
         duration = _finite_number(seconds, "Duration")
         if duration < 0:
             raise ValueError("Duration must not be negative.")
-        time.sleep(duration)
+        if runtime is not None:
+            runtime.sleep(duration)
+        else:
+            time.sleep(duration)
         return None
 
-    return {"now": now, "utc_iso": utc_iso, "parse_iso": parse_iso, "sleep": sleep}
+    def sleep_async(seconds: int | float) -> AsyncTask:
+        return _timer_task(runtime, seconds, "std.time.sleep_async")
+
+    def advance(seconds: int | float) -> float:
+        if runtime is None or runtime.virtual_clock is None:
+            raise ValueError(
+                "std.time.advance requires a runtime with a VirtualClock."
+            )
+        return runtime.virtual_clock.advance(float(seconds))
+
+    return {
+        "now": now,
+        "utc_iso": utc_iso,
+        "parse_iso": parse_iso,
+        "sleep": sleep,
+        "sleep_async": sleep_async,
+        "advance": advance,
+    }
 
 
 def _random_functions(source: random.Random) -> dict[str, Callable[..., Any]]:
@@ -969,159 +1064,14 @@ def _process_functions(
             "stderr": bytes(output["stderr"]),
         }
 
-    return {"args": args, "env": env, "exit": exit_process, "run": run}
-
-
-def _http_functions(runtime: Any = None) -> dict[str, Callable[..., Any]]:
-    import urllib.error
-    import urllib.parse
-    import urllib.request
-
-    class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
-        def __init__(self) -> None:
-            super().__init__()
-            self.redirect_count = 0
-
-        def redirect_request(
-            self,
-            request,
-            response,
-            code,
-            message,
-            headers,
-            new_url,
-        ):
-            if self.redirect_count >= 5:
-                raise urllib.error.HTTPError(
-                    request.full_url, code, "Redirect limit exceeded", headers, response
-                )
-            old = urllib.parse.urlsplit(request.full_url)
-            new = urllib.parse.urlsplit(urllib.parse.urljoin(request.full_url, new_url))
-            if (
-                new.scheme not in ("http", "https")
-                or not new.hostname
-                or new.username is not None
-                or new.password is not None
-            ):
-                raise ValueError(
-                    "HTTP redirects must target an HTTP(S) URL without user info."
-                )
-            if old.scheme == "https" and new.scheme != "https":
-                raise ValueError("HTTPS redirects may not downgrade to HTTP.")
-            redirected = super().redirect_request(
-                request, response, code, message, headers, new.geturl()
-            )
-            if redirected is None:
-                return None
-            self.redirect_count += 1
-            old_origin = (old.scheme, old.hostname, old.port)
-            new_origin = (new.scheme, new.hostname, new.port)
-            if old_origin != new_origin:
-                for collection in (redirected.headers, redirected.unredirected_hdrs):
-                    for header in list(collection):
-                        if header.casefold() in {
-                            "authorization",
-                            "cookie",
-                            "proxy-authorization",
-                        }:
-                            redirected.remove_header(header)
-            return redirected
-
-    def request(
-        url: str,
-        method: str = "GET",
-        body: str | bytes | bytearray | None = None,
-        headers: dict[str, str] | None = None,
-        timeout: int | float | None = None,
-        max_bytes: int | None = None,
-    ) -> dict[str, Any]:
-        address = _string(url, "URL")
-        parsed = urllib.parse.urlsplit(address)
-        if (
-            parsed.scheme not in ("http", "https")
-            or not parsed.hostname
-            or parsed.username is not None
-            or parsed.password is not None
-        ):
-            raise ValueError("URL must be HTTP(S), include a host, and contain no user info.")
-        verb = _string(method, "HTTP method").upper()
-        if not verb.isascii() or not verb.isalpha():
-            raise ValueError("HTTP method must contain only ASCII letters.")
-        if body is None:
-            payload = None
-        elif isinstance(body, str):
-            payload = body.encode("utf-8")
-        elif isinstance(body, (bytes, bytearray)):
-            payload = bytes(body)
-        else:
-            raise TypeError("HTTP body must be none, string, bytes, or bytearray.")
-        if headers is None:
-            request_headers: dict[str, str] = {}
-        elif isinstance(headers, dict):
-            request_headers = {}
-            for name, value in headers.items():
-                if not isinstance(name, str) or not isinstance(value, str):
-                    raise TypeError("HTTP header names and values must be strings.")
-                if "\r" in name or "\n" in name or "\r" in value or "\n" in value:
-                    raise ValueError("HTTP headers must not contain line breaks.")
-                request_headers[name] = value
-        else:
-            raise TypeError("HTTP headers must be a dictionary.")
-        default_timeout = runtime.http_default_timeout if runtime else 10.0
-        maximum_timeout = runtime.http_max_timeout if runtime else 300.0
-        default_limit = runtime.http_default_max_bytes if runtime else 1_048_576
-        maximum_limit = runtime.http_max_bytes if runtime else 67_108_864
-        duration = _finite_number(
-            default_timeout if timeout is None else timeout, "Timeout"
-        )
-        if not 0 < duration <= maximum_timeout:
-            raise ValueError(
-                f"Timeout must be greater than 0 and at most {maximum_timeout:g} seconds."
-            )
-        size_limit = _positive_integer(
-            default_limit if max_bytes is None else max_bytes,
-            "Response limit",
-            maximum_limit,
-        )
-        handler = _SafeRedirectHandler()
-        opener = urllib.request.build_opener(handler)
-        http_request = urllib.request.Request(
-            address, data=payload, headers=request_headers, method=verb
-        )
-        try:
-            response = opener.open(http_request, timeout=duration)
-        except urllib.error.HTTPError as error:
-            response = error
-        except TimeoutError as error:
-            raise StdLibError(
-                "timeout",
-                f"HTTP request exceeded its {duration:g}-second timeout.",
-                "timeout-error",
-            ) from error
-        except urllib.error.URLError as error:
-            raise StdLibError(
-                "http", f"HTTP request failed: {error.reason}", "http-error"
-            ) from error
-        with response:
-            chunks = bytearray()
-            while True:
-                chunk = response.read(min(65536, size_limit + 1 - len(chunks)))
-                if not chunk:
-                    break
-                chunks.extend(chunk)
-                if len(chunks) > size_limit:
-                    raise StdLibError(
-                        "http",
-                        f"HTTP response exceeded the {size_limit}-byte limit.",
-                        "http-error",
-                    )
-            return {
-                "status": response.status,
-                "headers": dict(response.headers.items()),
-                "body": bytes(chunks),
-            }
-
-    return {"request": request}
+    run_async = _async_variant(runtime, "std.process.run_async", run)
+    return {
+        "args": args,
+        "env": env,
+        "exit": exit_process,
+        "run": run,
+        "run_async": run_async,
+    }
 
 
 _INTEGER_LIMITS = {
@@ -1131,18 +1081,24 @@ _INTEGER_LIMITS = {
     "http_max_bytes": (1, 1_073_741_824),
     "process_default_max_output_bytes": (1, 1_073_741_824),
     "process_max_output_bytes": (1, 1_073_741_824),
+    "socket_default_max_bytes": (1, 1_073_741_824),
+    "socket_max_bytes": (1, 1_073_741_824),
 }
 _NUMBER_LIMITS = {
     "http_default_timeout": (0.001, 86_400.0),
     "http_max_timeout": (0.001, 86_400.0),
     "process_default_timeout": (0.001, 86_400.0),
     "process_max_timeout": (0.001, 86_400.0),
+    "socket_default_timeout": (0.001, 86_400.0),
+    "socket_max_timeout": (0.001, 86_400.0),
 }
 _DEFAULT_AT_MOST_MAXIMUM = {
     "http_default_timeout": "http_max_timeout",
     "http_default_max_bytes": "http_max_bytes",
     "process_default_timeout": "process_max_timeout",
     "process_default_max_output_bytes": "process_max_output_bytes",
+    "socket_default_timeout": "socket_max_timeout",
+    "socket_default_max_bytes": "socket_max_bytes",
 }
 _MAXIMUM_AT_LEAST_DEFAULT = {value: key for key, value in _DEFAULT_AT_MOST_MAXIMUM.items()}
 
@@ -1236,14 +1192,15 @@ def standard_module_functions(
     }.get(name, name)
     modules: dict[str, Callable[[], dict[str, Callable[..., Any]]]] = {
         "std.path": _path_functions,
-        "std.fs": _filesystem_functions,
-        "std.time": lambda: _time_functions(clock),
+        "std.fs": lambda: _filesystem_functions(runtime),
+        "std.time": lambda: _time_functions(clock, runtime),
         "std.random": lambda: _random_functions(random_source),
         "std.math": _math_functions,
         "std.json": _json_functions,
         "std.encoding": _encoding_functions,
         "std.process": lambda: _process_functions(program_args, runtime),
         "std.http": lambda: _http_functions(runtime),
+        "std.socket": lambda: _socket_functions(runtime),
         "std.csv": _csv_functions,
         "std.url": _url_functions,
         "std.hash": _hash_functions,

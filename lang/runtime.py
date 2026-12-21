@@ -1,6 +1,7 @@
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from io import IOBase
+import math
 from pathlib import Path
 import os
 import random
@@ -15,6 +16,7 @@ from .async_runtime import (
     Channel,
     Deadline,
     TaskGroup,
+    VirtualClock,
 )
 from .type_system import FunctionReference, TypeSpec, format_type, is_known_type, parse_type
 
@@ -197,6 +199,12 @@ class Runtime:
     process_max_timeout: float = 3600.0
     process_default_max_output_bytes: int = 1_048_576
     process_max_output_bytes: int = 67_108_864
+    socket_default_timeout: float = 10.0
+    socket_max_timeout: float = 300.0
+    socket_default_max_bytes: int = 1_048_576
+    socket_max_bytes: int = 67_108_864
+    timeout_budget: float | None = None
+    deadline_at: float | None = None
     module_aliases: dict[str, str] = field(default_factory=dict)
     module_alias_paths: dict[str, str] = field(default_factory=dict)
     loaded_modules: dict[str, str] = field(default_factory=dict)
@@ -250,6 +258,8 @@ class Runtime:
             "http_max_bytes",
             "process_default_max_output_bytes",
             "process_max_output_bytes",
+            "socket_default_max_bytes",
+            "socket_max_bytes",
         ):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
@@ -259,6 +269,8 @@ class Runtime:
             "http_max_timeout",
             "process_default_timeout",
             "process_max_timeout",
+            "socket_default_timeout",
+            "socket_max_timeout",
         ):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
@@ -268,11 +280,16 @@ class Runtime:
             ("http_default_max_bytes", "http_max_bytes"),
             ("process_default_timeout", "process_max_timeout"),
             ("process_default_max_output_bytes", "process_max_output_bytes"),
+            ("socket_default_timeout", "socket_max_timeout"),
+            ("socket_default_max_bytes", "socket_max_bytes"),
         ):
             if getattr(self, default_name) > getattr(self, maximum_name):
                 raise ValueError(
                     f"Runtime {default_name} must not exceed {maximum_name}."
                 )
+        self.async_scheduler.clock = self.clock
+        if isinstance(self.clock, VirtualClock):
+            self.async_scheduler.virtual_clock = self.clock
         self.set_profiler(self.profiler)
 
     def set_profiler(self, profiler: Any) -> None:
@@ -328,7 +345,82 @@ class Runtime:
             "process_max_timeout": self.process_max_timeout,
             "process_default_max_output_bytes": self.process_default_max_output_bytes,
             "process_max_output_bytes": self.process_max_output_bytes,
+            "socket_default_timeout": self.socket_default_timeout,
+            "socket_max_timeout": self.socket_max_timeout,
+            "socket_default_max_bytes": self.socket_default_max_bytes,
+            "socket_max_bytes": self.socket_max_bytes,
         }
+
+    @property
+    def virtual_clock(self) -> VirtualClock | None:
+        return self.async_scheduler.virtual_clock
+
+    def set_timeout(self, timeout: float | None) -> None:
+        """Install or clear a cooperative runtime timeout budget."""
+        if timeout is None:
+            self.timeout_budget = None
+            self.deadline_at = None
+            return
+        duration = float(timeout)
+        if duration < 0 or not math.isfinite(duration):
+            raise ValueError("Timeout must be finite and non-negative.")
+        self.timeout_budget = duration
+        self.deadline_at = self.clock() + duration
+
+    def check_timeout(self) -> None:
+        if self.deadline_at is None:
+            return
+        if self.clock() >= self.deadline_at:
+            budget = (
+                f" after {self.timeout_budget:g} seconds"
+                if self.timeout_budget is not None else ""
+            )
+            raise TimeoutError(
+                f"Runtime timed out{budget}; {self.async_diagnostics()}"
+            )
+
+    def sleep(self, seconds: float, cancellation: CancellationToken | None = None) -> None:
+        """Sleep cooperatively: virtual clocks advance without blocking."""
+        duration = float(seconds)
+        if not math.isfinite(duration) or duration < 0:
+            raise ValueError("Duration must be finite and non-negative.")
+        if cancellation is not None:
+            cancellation.check()
+        if self.virtual_clock is not None:
+            self.virtual_clock.advance(duration)
+            if cancellation is not None:
+                cancellation.check()
+            self.check_timeout()
+            return
+        # Real sleeps use time.sleep. Split the wait only when a cancellation
+        # token is supplied so a cancelled wait can stop early.
+        if cancellation is None:
+            time.sleep(duration)
+        else:
+            import time as _time
+            deadline = _time.monotonic() + duration
+            while True:
+                cancellation.check()
+                remaining = deadline - _time.monotonic()
+                if remaining <= 0:
+                    break
+                _time.sleep(min(remaining, 0.05))
+        self.check_timeout()
+
+    def async_diagnostics(self) -> str:
+        tasks = self.async_tasks
+        pending = sum(1 for task in tasks if task.status() == "pending")
+        suspended = sum(1 for task in tasks if task.status() == "suspended")
+        failed = sum(
+            1 for task in tasks
+            if task.error is not None and not task.awaited
+        )
+        timers = len(self.async_scheduler.timers)
+        now = self.clock()
+        return (
+            f"tasks={len(tasks)} pending={pending} suspended={suspended} "
+            f"unawaited_errors={failed} timers={timers} now={now:.3f}"
+        )
 
     def check_collection_size(self, value: Any) -> None:
         """Reject top-level collections larger than the configured limit."""

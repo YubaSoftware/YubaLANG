@@ -1,6 +1,5 @@
 import ast
 import operator
-import time
 from typing import Any, Callable
 
 from . import arith, iteration, string_builtins, utilities
@@ -905,25 +904,16 @@ def _command_async(
         try:
             value = channel.receive()
         except ChannelEmptyError:
-            if timeout is not None and timeout > 0:
-                deadline = Deadline(timeout, runtime.clock)
-                while not deadline.expired():
-                    if cancellation is not None and cancellation.cancelled:
-                        assign(parts[-1], {"kind": "cancelled"})
-                        return
-                    time.sleep(min(0.001, deadline.remaining()))
-                    try:
-                        value = channel.receive()
-                        break
-                    except ChannelEmptyError:
-                        continue
-                else:
+            if timeout is not None:
+                if timeout < 0:
+                    raise ValueError("Select timeout must not be negative.")
+                if timeout == 0:
                     assign(parts[-1], {"kind": "timeout"})
                     return
-            elif timeout is not None:
-                assign(parts[-1], {"kind": "timeout"})
-                return
-            if timeout is not None and timeout <= 0:
+                runtime.sleep(timeout, cancellation)
+                if cancellation is not None and cancellation.cancelled:
+                    assign(parts[-1], {"kind": "cancelled"})
+                    return
                 assign(parts[-1], {"kind": "timeout"})
                 return
             if cancellation is not None and cancellation.cancelled:
@@ -1215,7 +1205,6 @@ def _execute_utility_command(parts: list[str], runtime: Runtime) -> None:
         for name in runtime.functions:
             print(f"func {name}")
     elif command == "wait" and len(parts) == 2:
-        import time
-        time.sleep(float(resolve(parts[1], runtime)))
+        runtime.sleep(float(resolve(parts[1], runtime)))
     else:
         raise SyntaxError(f"Invalid {command} command or arguments.")

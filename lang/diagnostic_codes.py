@@ -411,6 +411,14 @@ _RUNTIME = (
         'func call process.run []',
     ),
     DiagnosticInfo(
+        "socket-error",
+        "error",
+        "Socket error",
+        "A TCP socket operation failed, used a closed resource, or exceeded "
+        "its configured byte limit.",
+        'func call socket.connect "127.0.0.1" 0',
+    ),
+    DiagnosticInfo(
         "timeout-error",
         "error",
         "Operation timed out",

@@ -38,6 +38,7 @@ ERROR_KINDS = frozenset(
         "regex",
         "json",
         "process",
+        "socket",
         "import",
         "record",
         "pattern",
@@ -69,6 +70,7 @@ _KIND_BY_CODE = {
     "sqlite-error": "sqlite",
     "http-error": "http",
     "process-error": "process",
+    "socket-error": "socket",
     "timeout-error": "timeout",
 }
 
