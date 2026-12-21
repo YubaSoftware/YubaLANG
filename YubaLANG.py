@@ -430,12 +430,16 @@ def main():
             sys.exit(2)
         from lang.profiling import profile_file
 
-        profile_file(
-            positional[0],
-            json_output=json_output,
-            output_path=output,
-            trace=trace,
-        )
+        try:
+            profile_file(
+                positional[0],
+                json_output=json_output,
+                output_path=output,
+                trace=trace,
+            )
+        except (OSError, UnicodeError) as error:
+            print(f"profile: {error}", file=sys.stderr)
+            sys.exit(1)
         return
 
     if len(sys.argv) >= 2 and sys.argv[1] == "repl":

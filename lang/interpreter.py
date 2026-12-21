@@ -112,6 +112,17 @@ def _split(line: str) -> list[str]:
     return list(_split_cached(line))
 
 
+def _profile_command_name(raw_line: str) -> str:
+    """Return a short, stable command label for profiling reports."""
+    words = raw_line.split(maxsplit=2)
+    if not words:
+        return ""
+    first = words[0]
+    if first in ("async", "func", "loop", "record", "task") and len(words) > 1:
+        return f"{first} {words[1]}"
+    return first
+
+
 def _execute_parts(parts: list[str], runtime: Runtime, source_name: str) -> None:
     if not parts:
         return
@@ -153,6 +164,43 @@ def interpret(
     execute_lines([line], runtime, source_name)
 
 
+def _invoke_async_function(
+    name: str,
+    arguments: list[Any],
+    runtime: Runtime,
+    keyword_arguments: dict[str, Any] | None = None,
+) -> Any:
+    """Run an eager async function and return its completed task."""
+    source_name, line_number = runtime.current_location
+    runtime.async_context_depth += 1
+    cancellation = CancellationToken()
+    runtime.async_cancellation_stack.append(cancellation)
+    task: AsyncTask | None = None
+    try:
+        value = _invoke_function_impl(
+            name, arguments, runtime, keyword_arguments
+        )
+    except BaseException as error:
+        task = AsyncTask(
+            error=error,
+            cancellation=cancellation,
+            state="failed",
+        )
+    finally:
+        runtime.async_cancellation_stack.pop()
+        runtime.async_context_depth -= 1
+    if task is None:
+        task = AsyncTask(
+            value=value,
+            cancellation=cancellation,
+        )
+    task.source_name = source_name
+    task.line_number = line_number
+    runtime.async_scheduler.submit(task)
+    runtime.async_tasks.append(task)
+    return task
+
+
 def _invoke_function(
     name: str,
     arguments: list[Any],
@@ -164,34 +212,19 @@ def _invoke_function(
         call_name = name[:-1].split("<", 1)[0]
     resolved_name = runtime.resolve_function(call_name)
     function = runtime.get_function(resolved_name) if resolved_name else None
+    profiler = runtime.profiler
     if function is not None and function.is_async:
-        runtime.async_context_depth += 1
-        cancellation = CancellationToken()
-        runtime.async_cancellation_stack.append(cancellation)
-        try:
-            value = _invoke_function_impl(
+        if profiler is None:
+            return _invoke_async_function(
                 name, arguments, runtime, keyword_arguments
             )
-        except BaseException as error:
-            task = AsyncTask(
-                error=error,
-                cancellation=cancellation,
+        with profiler.function(name, *runtime.current_location):
+            return _invoke_async_function(
+                name, arguments, runtime, keyword_arguments
             )
-        finally:
-            runtime.async_cancellation_stack.pop()
-            runtime.async_context_depth -= 1
-        if "task" not in locals():
-            task = AsyncTask(
-                value=value,
-                cancellation=cancellation,
-            )
-        runtime.async_scheduler.submit(task)
-        runtime.async_tasks.append(task)
-        return task
-    profiler = runtime.profiler
     if profiler is None:
         return _invoke_function_impl(name, arguments, runtime, keyword_arguments)
-    with profiler.function(name):
+    with profiler.function(name, *runtime.current_location):
         return _invoke_function_impl(name, arguments, runtime, keyword_arguments)
 
 
@@ -588,7 +621,12 @@ def _execute_import(parts: list[str], runtime: Runtime, source_name: str) -> Non
         raise SyntaxError("Usage: import <module> [as <namespace>]")
     module_name = parts[1]
     if runtime.profiler is not None:
-        runtime.profiler.record_event("import", module_name, source_name)
+        runtime.profiler.record_event(
+            "import",
+            module_name,
+            source_name,
+            runtime.current_location[1],
+        )
     if not all(part.isidentifier() for part in module_name.split(".")):
         raise SyntaxError(f"Invalid module name '{module_name}'.")
     alias = parts[3] if len(parts) == 4 else module_name.split(".")[-1]
@@ -943,7 +981,6 @@ def _execute_lines_reference(
             runtime.debugger.on_line(runtime, source_name, statement_line)
 
         profiler = runtime.profiler
-        command_name = raw_line.split(maxsplit=1)[0]
         profile_started = (
             profiler.start_command() if profiler is not None else None
         )
@@ -960,8 +997,6 @@ def _execute_lines_reference(
                 command = "func"
             if command not in _LINE_SPECIAL_COMMANDS:
                 _execute_parts(parts, runtime, source_name)
-                if profile_started is not None:
-                    profiler.finish_command(profile_started, command_name)
                 index += 1
                 continue
             if command == "return":
@@ -1558,8 +1593,6 @@ def _execute_lines_reference(
             KeyError, AttributeError, OverflowError, OSError, EOFError, RecursionError,
             AssertionError, MemoryError, LanguageException,
         ) as error:
-            if profile_started is not None:
-                profiler.finish_command(profile_started, command_name)
             if runtime.in_test:
                 raise
             if runtime.debugger is not None:
@@ -1573,11 +1606,13 @@ def _execute_lines_reference(
             print(format_diagnostic(error, source_name, statement_line, source_line, runtime))
             raise SystemExit(1) from error
         except BaseException:
-            if profile_started is not None:
-                profiler.finish_command(profile_started, command_name)
             raise
-        if profile_started is not None:
-            profiler.finish_command(profile_started, command_name)
+        finally:
+            if profile_started is not None:
+                profiler.finish_command(
+                    profile_started,
+                    _profile_command_name(raw_line),
+                )
         index += 1
 
 
@@ -1618,6 +1653,8 @@ def execute_lines(
     if any(line.strip().startswith("async func ") for line in lines):
         selected = "interpreter"
     if runtime.profiler is not None:
+        # Profiling uses the authoritative interpreter so every construct,
+        # including RAW_LINES regions and trace hooks, has complete attribution.
         selected = "interpreter"
     if selected == "bytecode":
         from .bytecode import execute_lines_bytecode

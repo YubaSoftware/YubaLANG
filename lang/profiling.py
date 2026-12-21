@@ -16,12 +16,18 @@ from typing import Any, Iterator
 class _Timing:
     calls: int = 0
     total_seconds: float = 0.0
+    self_seconds: float = 0.0
     max_seconds: float = 0.0
+    max_self_seconds: float = 0.0
 
-    def record(self, seconds: float) -> None:
+    def record(self, seconds: float, self_seconds: float | None = None) -> None:
+        if self_seconds is None:
+            self_seconds = seconds
         self.calls += 1
         self.total_seconds += seconds
+        self.self_seconds += self_seconds
         self.max_seconds = max(self.max_seconds, seconds)
+        self.max_self_seconds = max(self.max_self_seconds, self_seconds)
 
 
 @dataclass
@@ -38,7 +44,14 @@ class _Collection:
 
 @dataclass
 class ProfileCollector:
-    """Collect timing and allocation data without changing program behavior."""
+    """Collect timing and allocation data without changing program behavior.
+
+    Command timings are inclusive, matching how a source line is executed. The
+    collector also tracks nested command time so reports can show self time,
+    which is usually the first place to look for a bottleneck. A disabled
+    runtime never creates this object, so the normal execution path only pays a
+    single ``None`` check where a hook could be installed.
+    """
 
     trace: bool = False
     started_at: float = field(default_factory=time.perf_counter)
@@ -46,6 +59,9 @@ class ProfileCollector:
     function_timings: dict[str, _Timing] = field(default_factory=dict)
     collection_sizes: dict[str, _Collection] = field(default_factory=dict)
     events: list[dict[str, Any]] = field(default_factory=list)
+    _command_stack: list[dict[str, float]] = field(
+        default_factory=list, repr=False
+    )
     _tracemalloc_started: bool = False
     _finished_at: float | None = None
 
@@ -58,23 +74,39 @@ class ProfileCollector:
     def finish(self) -> None:
         self._finished_at = time.perf_counter()
 
-    def start_command(self) -> float:
-        return time.perf_counter()
+    def start_command(self) -> dict[str, float]:
+        frame = {
+            "started": time.perf_counter(),
+            "child_seconds": 0.0,
+        }
+        self._command_stack.append(frame)
+        return frame
 
     def finish_command(
         self,
-        started: float,
+        frame: dict[str, float],
         name: str,
     ) -> None:
+        elapsed = time.perf_counter() - frame["started"]
+        self_seconds = max(0.0, elapsed - frame["child_seconds"])
         self.command_timings.setdefault(name, _Timing()).record(
-            time.perf_counter() - started
+            elapsed, self_seconds
         )
+        if self._command_stack and self._command_stack[-1] is frame:
+            self._command_stack.pop()
+            if self._command_stack:
+                self._command_stack[-1]["child_seconds"] += elapsed
 
     @contextmanager
-    def function(self, name: str) -> Iterator[None]:
+    def function(
+        self,
+        name: str,
+        source_name: str = "",
+        line_number: int = 0,
+    ) -> Iterator[None]:
         started = time.perf_counter()
         if self.trace:
-            self.record_event("call", name)
+            self.record_event("call", name, source_name, line_number)
         try:
             yield
         finally:
@@ -88,18 +120,20 @@ class ProfileCollector:
         name: str,
         source_name: str = "",
         line_number: int = 0,
+        detail: Any = None,
     ) -> None:
         if not self.trace:
             return
-        self.events.append(
-            {
-                "kind": kind,
-                "name": name,
-                "source": source_name,
-                "line": line_number,
-                "seconds": time.perf_counter() - self.started_at,
-            }
-        )
+        event = {
+            "kind": kind,
+            "name": name,
+            "source": source_name,
+            "line": line_number,
+            "seconds": time.perf_counter() - self.started_at,
+        }
+        if detail is not None:
+            event["detail"] = detail
+        self.events.append(event)
 
     def record_collection(self, value: Any) -> None:
         kind = (
@@ -125,18 +159,26 @@ class ProfileCollector:
                     "name": name,
                     "calls": timing.calls,
                     "total_seconds": timing.total_seconds,
+                    "self_seconds": timing.self_seconds,
                     "max_seconds": timing.max_seconds,
+                    "max_self_seconds": timing.max_self_seconds,
                 }
                 for name, timing in timings.items()
             ),
-            key=lambda item: (-item["total_seconds"], item["name"]),
+            key=lambda item: (
+                -item["self_seconds"],
+                -item["total_seconds"],
+                item["name"],
+            ),
         )
 
-    def report(self, program: str) -> dict[str, Any]:
+    def report(self, program: str, engine: str = "interpreter") -> dict[str, Any]:
         current_bytes, peak_bytes = tracemalloc.get_traced_memory()
         allocation_count = 0
         if tracemalloc.is_tracing():
             snapshot = tracemalloc.take_snapshot()
+            # This is the number of currently live traced blocks, not a count
+            # of every allocation made since the process started.
             allocation_count = sum(
                 statistic.count
                 for statistic in snapshot.statistics("lineno")
@@ -155,6 +197,7 @@ class ProfileCollector:
         report: dict[str, Any] = {
             "schema_version": 1,
             "program": str(Path(program)),
+            "engine": engine,
             "status": "completed",
             "elapsed_seconds": elapsed,
             "commands": {
@@ -162,6 +205,7 @@ class ProfileCollector:
                 "total_seconds": sum(
                     item["total_seconds"] for item in commands
                 ),
+                "self_seconds": sum(item["self_seconds"] for item in commands),
                 "hot": commands,
             },
             "functions": {
@@ -191,36 +235,79 @@ class ProfileCollector:
             self._tracemalloc_started = False
 
 
+def _format_seconds(value: float) -> str:
+    return f"{value:.6f} s"
+
+
 def format_report(report: dict[str, Any]) -> str:
     lines = [
         f"Profile: {report['program']}",
-        f"Elapsed: {report['elapsed_seconds']:.6f} seconds",
+        f"Engine: {report.get('engine', 'interpreter')}",
+        f"Elapsed: {_format_seconds(report['elapsed_seconds'])}",
         "",
-        "Hot commands:",
+        "Hot commands (self time first):",
     ]
-    for item in report["commands"]["hot"][:10]:
-        lines.append(
-            f"  {item['name']}: {item['calls']} calls, "
-            f"{item['total_seconds']:.6f} seconds"
-        )
+    command_items = report["commands"]["hot"]
+    if command_items:
+        for item in command_items[:10]:
+            lines.append(
+                f"  {item['name']}: {item['calls']} calls, "
+                f"self {_format_seconds(item['self_seconds'])}, "
+                f"total {_format_seconds(item['total_seconds'])}, "
+                f"max {_format_seconds(item['max_seconds'])}"
+            )
+    else:
+        lines.append("  (none)")
     lines.extend(["", "Hot functions:"])
-    for item in report["functions"]["hot"][:10]:
-        lines.append(
-            f"  {item['name']}: {item['calls']} calls, "
-            f"{item['total_seconds']:.6f} seconds"
-        )
+    function_items = report["functions"]["hot"]
+    if function_items:
+        for item in function_items[:10]:
+            lines.append(
+                f"  {item['name']}: {item['calls']} calls, "
+                f"total {_format_seconds(item['total_seconds'])}, "
+                f"max {_format_seconds(item['max_seconds'])}"
+            )
+    else:
+        lines.append("  (none)")
     allocations = report["allocations"]
     lines.extend(
         [
             "",
             "Allocations:",
-            f"  Peak traced: {allocations['peak_traced_bytes']} bytes",
             f"  Current traced: {allocations['current_traced_bytes']} bytes",
-            f"  Allocation count: {allocations['allocation_count']}",
+            f"  Peak traced: {allocations['peak_traced_bytes']} bytes",
+            "  Live traced blocks: "
+            f"{allocations['allocation_count']}",
             "",
             f"Collections: {report['collections']['count']}",
         ]
     )
+    for kind, collection in report["collections"]["by_type"].items():
+        lines.append(
+            f"  {kind}: {collection['count']} assignments, "
+            f"total size {collection['total_size']}, "
+            f"max size {collection['max_size']}"
+        )
+    trace_events = report.get("trace")
+    if trace_events:
+        lines.extend(["", f"Trace events: {len(trace_events)}"])
+        for event in trace_events[-50:]:
+            location = ""
+            if event.get("source"):
+                location = f" at {event['source']}:{event.get('line', 0)}"
+            detail = event.get("detail")
+            detail_text = (
+                f" {json.dumps(detail, sort_keys=True)}"
+                if detail is not None else ""
+            )
+            lines.append(
+                f"  {event['seconds']:.6f}s "
+                f"{event['kind']} {event['name']}{location}{detail_text}"
+            )
+        if len(trace_events) > 50:
+            lines.append(
+                f"  ... {len(trace_events) - 50} earlier event(s) omitted"
+            )
     return "\n".join(lines)
 
 
@@ -235,7 +322,9 @@ def write_report(
         else format_report(report)
     )
     if output_path:
-        Path(output_path).write_text(text + "\n", encoding="utf-8")
+        destination = Path(output_path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(text + "\n", encoding="utf-8")
     else:
         print(text)
 
@@ -254,6 +343,9 @@ def profile_file(
     collector.start()
     try:
         if output_path is None:
+            # Keep program output away from the report on stdout. With
+            # --output, program stdout stays on stdout and the report goes to
+            # the requested file.
             with redirect_stdout(sys.stderr):
                 run_file(filename, runtime=runtime)
         else:

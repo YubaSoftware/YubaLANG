@@ -2,9 +2,9 @@
 
 Status: **in progress.** This checklist is the canonical record of YubaLANG 1.5
 work. Checked items are delivered and validated; unchecked items are planned or
-explicitly deferred. Milestones 0, 1, and 2 are complete; profiling work is
-next. Keep YubaLANG runtime responsibilities separate from YubaPKG package
-resolution and installation.
+explicitly deferred. Milestones 0 through 3 are complete; Milestone 4 is in progress. Keep YubaLANG
+runtime responsibilities separate from YubaPKG package resolution and
+installation.
 
 The narrative roadmap, sequencing, targets, and exit criteria are in
 [docs/roadmap/1.5.md](docs/roadmap/1.5.md). The completed 1.4 checklist is

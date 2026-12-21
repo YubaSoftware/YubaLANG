@@ -24,10 +24,14 @@ py -3 YubaLANG.py profile --json path\to\script.yl
 ```
 
 The JSON report has `schema_version: 1`. `commands.hot` and `functions.hot`
-contain call counts, total time, and maximum single-call time. `allocations`
-contains current and peak traced bytes plus allocation count.
-`collections.by_type` contains count, total size, and maximum size for lists,
-dictionaries, sets, and tuples.
+contain call counts, total time, self time, and maximum single-call time,
+sorted by self time first. `self_seconds` excludes time spent in nested
+commands or functions, so the first entry is usually the best place to start.
+`total_seconds` includes nested calls; a high `total_seconds` with a small
+`max_seconds` means many calls, while a high `max_seconds` points to one
+expensive call. `allocations` contains current and peak traced bytes plus
+allocation count. `collections.by_type` contains count, total size, and maximum
+size for lists, dictionaries, sets, and tuples.
 
 Use `--output PATH` to write the report instead of printing it. This keeps
 normal program stdout on stdout and report output in the file:
@@ -37,8 +41,8 @@ py -3 YubaLANG.py profile --json --output profile.json path\to\script.yl
 ```
 
 Add `--trace` for timestamped events for calls, imports, resource cleanup, and
-task-scheduling hooks. The current runtime has no task scheduler, so task
-events appear when a scheduler is added or a host integration records one.
+task scheduling. Task-scheduling events come from the deterministic async
+scheduler and include task submission, drain, await, and cancellation.
 
 Profiling is opt-in. With no profile command, the runtime keeps the normal
 execution path and adds no profiler hook or allocation tracing.
@@ -51,7 +55,7 @@ Suppose a script repeatedly appends to a list inside a loop. Profile it first:
 py -3 YubaLANG.py profile --json --output slow.json slow.yl
 ```
 
-If `commands.hot` shows `list append` or `loop` consuming most of the time,
+If `commands.hot` shows `loop for` or `func call` consuming most of the time,
 inspect `functions.hot` next. A function with a high `total_seconds` and a
 small `max_seconds` is called many times, while a high `max_seconds` points to
 one expensive call. Make one change, profile again, and compare the same

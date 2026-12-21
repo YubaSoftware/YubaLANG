@@ -273,6 +273,47 @@ class Runtime:
                 raise ValueError(
                     f"Runtime {default_name} must not exceed {maximum_name}."
                 )
+        self.set_profiler(self.profiler)
+
+    def set_profiler(self, profiler: Any) -> None:
+        """Attach or detach a profiler and its task-scheduling trace hook."""
+        self.profiler = profiler
+        self.async_scheduler.trace = (
+            self._trace_task if profiler is not None else None
+        )
+
+    def _trace_task(self, action: str, payload: Any) -> None:
+        profiler = self.profiler
+        if profiler is None:
+            return
+        if action == "drain":
+            tasks = payload
+            profiler.record_event(
+                "task_scheduling",
+                "drain",
+                detail={
+                    "count": len(tasks),
+                    "states": [task.state for task in tasks],
+                },
+            )
+            return
+        task = payload
+        if action == "submit" and task.source_name:
+            source_name, line_number = task.source_name, task.line_number
+        else:
+            source_name, line_number = self.current_location
+        detail: dict[str, Any] = {"state": task.state}
+        if task.cancelled:
+            detail["cancelled"] = True
+        if task.error is not None:
+            detail["error"] = type(task.error).__name__
+        profiler.record_event(
+            "task_scheduling",
+            action,
+            source_name,
+            line_number,
+            detail=detail,
+        )
 
     def limits(self) -> dict[str, Any]:
         """Return the configurable host limits as plain data."""

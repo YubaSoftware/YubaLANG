@@ -91,8 +91,16 @@ class AsyncTask:
     group: TaskGroup | None = None
     state: str = "completed"
     awaited: bool = False
+    source_name: str = ""
+    line_number: int = 0
+    scheduler: AsyncScheduler | None = field(
+        default=None, repr=False, compare=False
+    )
 
     def resolve(self) -> Any:
+        scheduler = self.scheduler
+        if scheduler is not None and scheduler.trace is not None:
+            scheduler.trace("await", self)
         self.awaited = True
         if self.cancelled or (
             self.cancellation is not None and self.cancellation.cancelled
@@ -104,8 +112,12 @@ class AsyncTask:
 
     def cancel(self) -> None:
         self.cancelled = True
+        self.state = "cancelled"
         if self.cancellation is not None:
             self.cancellation.cancel()
+        scheduler = self.scheduler
+        if scheduler is not None and scheduler.trace is not None:
+            scheduler.trace("cancel", self)
 
 
 @dataclass
@@ -142,12 +154,28 @@ class AsyncScheduler:
     """FIFO scheduler; eager tasks are submitted in fixed creation order."""
 
     queue: deque[AsyncTask] = field(default_factory=deque)
+    trace: Callable[[str, Any], None] | None = field(
+        default=None, repr=False, compare=False
+    )
+
+    def trace_event(self, action: str, payload: Any) -> None:
+        trace = self.trace
+        if trace is not None:
+            trace(action, payload)
 
     def submit(self, task: AsyncTask) -> AsyncTask:
+        task.scheduler = self
         self.queue.append(task)
+        trace = self.trace
+        if trace is not None:
+            trace("submit", task)
         return task
 
     def drain(self) -> list[AsyncTask]:
         tasks = list(self.queue)
         self.queue.clear()
+        if tasks:
+            trace = self.trace
+            if trace is not None:
+                trace("drain", tasks)
         return tasks

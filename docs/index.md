@@ -7,7 +7,7 @@ specification; consult the [1.3 to 1.4 migration notes](releases/1.4-migration.m
 when updating code from 1.3. YubaLANG 1.4 is complete. The active 1.5 checklist
 is [todo.md](../todo.md), the 1.5 narrative plan is the
 [1.5 roadmap](roadmap/1.5.md), and the following releases are in the
-[1.6+ roadmap](roadmap/1.6.md). Milestones 1 and 2 are complete; see the
+[1.6+ roadmap](roadmap/1.6.md). Milestones 1 through 3 are complete; see the
 [1.5 interpreter-speed report](tools/performance.md#15-interpreter-speed-report),
 the [1.5 bytecode-engine report](tools/performance.md#15-bytecode-engine-report),
 the [profiling guide](tools/profiling.md), and the

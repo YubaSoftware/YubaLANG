@@ -54,6 +54,7 @@ When running from a source checkout, use `py -3 YubaLANG.py` instead of
 | `YubaLANG repl [--debug]` | Start an interactive interpreter session. |
 | `YubaLANG init [directory]` | Create a minimal runnable project. |
 | `YubaLANG version [--json]` | Print the release and runtime version. |
+| `YubaLANG profile [--json] [--trace] [--output PATH] <file.yl>` | Profile one program with timing, allocation, and collection reports. |
 | `YubaLANG check [--strict] [--deny-warnings] [--json] <file.yl>` | Report static diagnostics without execution. |
 | `YubaLANG explain <diagnostic-code>` | Explain a stable diagnostic code with an example. |
 | `YubaLANG doc [--format markdown\|html] [--output PATH] [path]` | Generate API documentation from declarations and doc comments. |
@@ -893,8 +894,16 @@ records the 1.4 baseline, the 1.5 interpreter-speed results, and the 1.5
 bytecode-engine comparison; the [profiling guide](tools/profiling.md) explains
 how to use `YubaLANG profile <file.yl>` to identify hot commands and functions,
 inspect allocation and collection summaries, and optionally trace calls,
-imports, resource cleanup, and task scheduling. `--json` emits a versioned
-report, while `--output PATH` writes it separately from normal program stdout.
+imports, resource cleanup, and task scheduling. `commands.hot` and `functions.hot` lists are sorted by self time first, so the
+first command is the best place to start even without Python knowledge.
+`total_seconds` is inclusive time including nested calls; `self_seconds`
+excludes nested command/function time. High `max_seconds` marks one expensive
+call, while high `total_seconds` with calls spread across many invocations
+marks repeated work. The profile command always runs the authoritative
+interpreter so every command and trace event is attributed consistently.
+`--json` emits a versioned report, while `--output PATH` writes it separately
+from normal program stdout, and `--trace` adds `call`, `import`,
+`resource_cleanup`, and `task_scheduling` events from the async scheduler.
 The guide also covers the benchmark and Python's built-in profiler for
 host-level bottlenecks. The Milestone 1 optimizations cache parsing and type
 information,
