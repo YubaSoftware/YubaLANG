@@ -21,6 +21,16 @@ from .async_runtime import (
 from .type_system import FunctionReference, TypeSpec, format_type, is_known_type, parse_type
 
 
+@dataclass
+class FfiPointer:
+    """An owned opaque pointer handle returned by ``ffi call``."""
+
+    address: int
+    pointee: str
+    moved: bool = False
+    origin: str | None = None
+
+
 TYPES = {
     "int": int,
     "float": float,
@@ -32,6 +42,7 @@ TYPES = {
     "tuple": tuple,
     "bytes": bytes,
     "bytearray": bytearray,
+    "pointer": FfiPointer,
     "iterator": object,
     "file": object,
     "none": type(None),
@@ -185,6 +196,10 @@ class Runtime:
     constants: set[str] = field(default_factory=set)
     native_libraries: dict[str, Any] = field(default_factory=dict)
     native_functions: dict[str, Callable[..., Any]] = field(default_factory=dict)
+    ffi_struct_layouts: dict[str, Any] = field(default_factory=dict)
+    ffi_callback_keepalive: list[Any] = field(default_factory=list)
+    ffi_callback_states: list[Any] = field(default_factory=list)
+    ffi_callback_violation: BaseException | None = None
     project_root: Path | None = None
     program_args: list[str] = field(default_factory=list)
     clock: Callable[[], float] = time.time
@@ -213,6 +228,7 @@ class Runtime:
     function_scope_starts: list[int] = field(default_factory=list)
     function_call_depth: int = 0
     async_context_depth: int = 0
+    ffi_callback_depth: int = 0
     async_cancellation_stack: list[CancellationToken] = field(default_factory=list)
     async_scheduler: AsyncScheduler = field(default_factory=AsyncScheduler)
     async_tasks: list[AsyncTask] = field(default_factory=list)
@@ -722,6 +738,8 @@ class Runtime:
             ) == spec
         if spec.name in self.records:
             return isinstance(value, RecordValue) and value.record_type == spec.name
+        if spec.name == "pointer":
+            return value is None or isinstance(value, FfiPointer)
         if spec.name == "iterator":
             return hasattr(value, "__next__")
         if spec.name == "file":

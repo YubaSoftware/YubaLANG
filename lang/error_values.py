@@ -42,6 +42,7 @@ ERROR_KINDS = frozenset(
         "import",
         "record",
         "pattern",
+        "ffi",
     }
 )
 
@@ -72,16 +73,24 @@ _KIND_BY_CODE = {
     "process-error": "process",
     "socket-error": "socket",
     "timeout-error": "timeout",
+    "ffi-error": "ffi",
 }
 
 
 class StdLibError(ValueError):
     """A standard-library failure with an explicit catchable kind."""
 
-    def __init__(self, kind: str, message: str, code: str | None = None) -> None:
+    def __init__(
+        self,
+        kind: str,
+        message: str,
+        code: str | None = None,
+        value: Any = None,
+    ) -> None:
         super().__init__(message)
         self.kind = kind
         self.code = code or f"{kind}-error"
+        self.value = value
 
 
 class ErrorValue(dict):
@@ -213,6 +222,7 @@ def error_value_for(
         code=code_for_runtime(error),
         cause=cause_value,
         stack=stack,
+        value=getattr(error, "value", None),
     )
 
 

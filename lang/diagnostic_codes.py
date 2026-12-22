@@ -433,6 +433,14 @@ _RUNTIME = (
         "configured timeout.",
         'func call http.request "https://example.invalid"',
     ),
+    DiagnosticInfo(
+        "ffi-error",
+        "error",
+        "FFI call or mapped native failure",
+        "An FFI error-code mapping matched a native return code, or a "
+        "callback violated the synchronous same-thread FFI contract.",
+        "ffi call \"native.so\" read_value i32 error ffi != 0 -> result",
+    ),
 )
 
 DIAGNOSTICS: dict[str, DiagnosticInfo] = {

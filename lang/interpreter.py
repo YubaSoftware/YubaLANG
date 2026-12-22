@@ -215,6 +215,11 @@ def _invoke_function(
         call_name = name[:-1].split("<", 1)[0]
     resolved_name = runtime.resolve_function(call_name)
     function = runtime.get_function(resolved_name) if resolved_name else None
+    if function is not None and function.is_async and runtime.ffi_callback_depth > 0:
+        raise TypeError(
+            "Async functions cannot be called from an FFI callback; "
+            "FFI callbacks run synchronously inside a native call."
+        )
     profiler = runtime.profiler
     if function is not None and function.is_async:
         if profiler is None:

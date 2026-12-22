@@ -1,6 +1,6 @@
 from typing import Any
 
-from .runtime import TYPES, EnumValue, LambdaValue, RecordValue, Runtime
+from .runtime import TYPES, EnumValue, FfiPointer, LambdaValue, RecordValue, Runtime
 from .expressions import evaluate_expression
 from .type_system import FunctionReference, format_type, parse_type
 
@@ -162,6 +162,18 @@ def parse_value(value: str, expected_type: str, runtime: Runtime) -> Any:
             raise TypeError(f"Expected a {expected_type} expression.")
         return result
 
+    if expected_type == "pointer":
+        if value.lower() == "none":
+            return None
+        if data is not None and (
+            data["value"] is None or isinstance(data["value"], FfiPointer)
+        ):
+            return data["value"]
+        raise TypeError(
+            "Expected a pointer variable or none; obtain a pointer with an "
+            "ffi call returning owned<ptr<T>>."
+        )
+
     if expected_type in ("file", "iterator") and data is not None:
         if data["type"] != expected_type:
             raise TypeError(f"Variable '{value}' is not a {expected_type}.")
@@ -216,4 +228,10 @@ def convert_value(value: Any, target_type: str) -> Any:
         if target_type == "iterator":
             return iter(value)
         raise TypeError("Only an open file can be converted to file.")
+    if target_type == "pointer":
+        if value is None or isinstance(value, FfiPointer):
+            return value
+        raise TypeError(
+            "Only an FFI pointer handle or none can be converted to pointer."
+        )
     return TYPES[target_type](value)
