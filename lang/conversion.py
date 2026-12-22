@@ -18,6 +18,18 @@ def parse_value(value: str, expected_type: str, runtime: Runtime) -> Any:
     data = runtime.get_var(value)
     quoted = len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"')
 
+    if value.strip().startswith("await "):
+        candidate = evaluate_expression(value, runtime)
+        if not runtime.value_matches_type(expected_type, candidate):
+            raise TypeError(f"Expected a {expected_type} value from await.")
+        if (
+            expected_type == "float"
+            and isinstance(candidate, int)
+            and not isinstance(candidate, bool)
+        ):
+            return float(candidate)
+        return candidate
+
     if not spec.arguments and spec.name in runtime.type_aliases:
         target = runtime.type_aliases[spec.name]
         candidate = parse_value(value, format_type(target), runtime)

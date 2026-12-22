@@ -1,6 +1,6 @@
 # YubaLANG standard library
 
-YubaLANG 1.4 provides bundled modules under the reserved `std.*` namespace.
+YubaLANG provides bundled modules under the reserved `std.*` namespace.
 Import one like any other module and call its functions with `func call`:
 
 ```hl
@@ -23,14 +23,15 @@ the standard library before local or package modules.
 | Module | Functions |
 | --- | --- |
 | `std.path` | `join`, `normalize`, `basename`, `dirname`, `extension`, `is_absolute`, `resolve`, `relative` |
-| `std.fs` | `read_text`, `write_text`, `read_bytes`, `write_bytes`, `atomic_write_text`, `atomic_write_bytes`, `replace`, `exists`, `is_file`, `is_dir`, `size`, `modified`, `list_dir`, `list_files`, `expand`, `mkdir`, `remove_file` |
-| `std.time` | `now`, `utc_iso`, `parse_iso`, `sleep` |
+| `std.fs` | `read_text`, `write_text`, `read_bytes`, `write_bytes`, `atomic_write_text`, `atomic_write_bytes`, `replace`, `exists`, `is_file`, `is_dir`, `size`, `modified`, `list_dir`, `list_files`, `expand`, `mkdir`, `remove_file`, and an `<operation>_async` variant of every function |
+| `std.time` | `now`, `utc_iso`, `parse_iso`, `sleep`, `sleep_async`, `advance` |
 | `std.random` | `seed`, `integer`, `uniform`, `choice`, `random`, `randint`, `shuffle`, `sample` |
 | `std.math` | `abs`, `ceil`, `floor`, `sqrt`, `pow`, `sin`, `cos`, `is_finite`, `pi`, `e` |
 | `std.json` | `loads`, `dumps` |
 | `std.encoding` | `utf8_encode`, `utf8_decode`, `base64_encode`, `base64_decode` |
-| `std.process` | `args`, `env`, `exit`, `run` |
-| `std.http` | `request` |
+| `std.process` | `args`, `env`, `exit`, `run`, `run_async` |
+| `std.http` | `request`, `request_async`, `open_stream_async`, `stream_status`, `stream_headers`, `stream_read`, `stream_read_async`, `stream_read_all`, `stream_read_all_async`, `stream_close`, `stream_close_async` |
+| `std.socket` | `connect`, `listen`, `accept`, `send`, `receive`, `close`, `listener_address`, `peer_address`, plus `_async` variants of `connect`, `listen`, `accept`, `send`, `receive`, and `close` |
 | `std.csv` | `loads`, `dumps` |
 | `std.url` | `parse`, `join`, `encode_component`, `decode_component`, `parse_query`, `build_query` |
 | `std.hash` | `sha256`, `sha256_file` |
@@ -83,14 +84,51 @@ func call fs.read_text "notes.txt" -> contents
 func call fs.write_text "copy.txt" contents
 ```
 
+Every `std.fs` operation also has an `<operation>_async` variant with the same
+arguments, validation, return value, exceptions, and limits. For example
+`fs.read_text_async` returns an `AsyncTask` whose value is the file text and
+whose captured error is a file error when the path cannot be read:
+
+```hl
+async func define copy_async -> string
+    func call fs.read_text_async "notes.txt" -> read_task
+    define var contents: string = await read_task
+    func call fs.write_text_async "copy.txt" contents -> write_task
+    define var written: none = await write_task
+    return contents
+endfunc
+```
+
+Async variants run eagerly when called and return an already completed or
+failed task; they do not run the operation on a background thread. Exceptions
+are captured on the task and raised when it is awaited or resolved.
+
 ## Time, randomness, math, data, and encoding
 
 `std.time.now()` returns a Unix timestamp in seconds. `utc_iso(timestamp)`
 formats an RFC 3339-compatible UTC timestamp ending in `Z`; `parse_iso(text)`
 returns a Unix timestamp and rejects strings without an explicit UTC offset.
-`sleep(seconds)` blocks the current program and rejects negative durations.
-Tests can supply a clock to the host `Runtime` constructor instead of relying
-on wall-clock time.
+`sleep(seconds)` blocks the current program and rejects negative durations. It
+checks cancellation and a runtime timeout if one is installed and, with a
+virtual clock, advances the clock instead of waiting on wall time.
+
+`sleep_async(seconds)` returns an `AsyncTask` timer scheduled against the
+runtime clock. Awaiting a timer advances the clock to its deadline; with
+`VirtualClock`, virtual time advances without wall-clock sleeping. Timers fire
+in `(deadline, submission sequence)` order, so equal deadlines fire in creation
+order. `advance(seconds)` advances a runtime's `VirtualClock` and returns the
+new time; it raises an error when the runtime does not use `VirtualClock`.
+Hosts pass `Runtime(clock=VirtualClock(...))` to enable deterministic virtual
+time, and can call `Runtime.set_timeout(seconds)` for a cooperative deadline.
+`Runtime.sleep` is the host-side cooperative sleep API. See
+[ordering, fairness, and virtual time](../master-reference.md#ordering-fairness-and-virtual-time).
+
+Deterministic test paths: timer order and virtual-clock advancement are covered
+by `tests.test_milestone4_async_io.VirtualClockAndSchedulerTests`
+(`test_timers_fire_in_deadline_then_submission_order`,
+`test_await_timer_advances_virtual_clock_without_blocking`,
+`test_virtual_clock_sleep_advance_and_suspended_timers`,
+`test_real_sleep_interrupts_on_deadline_and_cancellation`).
 
 `std.random` owns a generator per runtime. `seed(integer)` makes subsequent
 results reproducible; `integer(minimum, maximum)` includes both endpoints,
@@ -289,6 +327,10 @@ Every runtime has configurable bounds. The defaults are:
 | `process_max_timeout` | 3600 seconds | Largest accepted subprocess timeout. |
 | `process_default_max_output_bytes` | 1 MiB | Default combined subprocess output limit. |
 | `process_max_output_bytes` | 64 MiB | Largest accepted subprocess output limit. |
+| `socket_default_timeout` | 10 seconds | Socket connect, accept, and transfer timeout when omitted. |
+| `socket_max_timeout` | 300 seconds | Largest accepted socket timeout. |
+| `socket_default_max_bytes` | 1 MiB | Default socket send limit and receive bound. |
+| `socket_max_bytes` | 64 MiB | Largest accepted socket send or receive bound. |
 
 Hosts may pass these fields to `Runtime(...)`. Programs can read the current
 values with `std.sys.limits()` and update them with
@@ -306,7 +348,8 @@ error. `catch <variable>` stores a dictionary with `kind`, `message`, `code`,
 message, so existing `text output problem` examples keep working. Use
 `catch <kind> as <variable>` to handle only one kind, such as `io`, `type`,
 `value`, `index`, `key`, `regex`, `archive`, `sqlite`, `http`, `process`,
-`timeout`, or `limit`. A non-matching kind rethrows the original error.
+`socket`, `timeout`, or `limit`. A non-matching kind rethrows the original
+error.
 
 ```hl
 define var problem: dict = {}
@@ -328,11 +371,13 @@ without exposing host exception objects. Use `error <kind> <message>
 <destination> [cause]` to construct an error value explicitly.
 
 Iterators created with `iter` and the resources behind standard-library
-handles (temporary files and directories, archives, SQLite connections, and log
-files) are registered with the runtime. Use the module's close function for an
-early close, such as `archive.close`, `sqlite.close`, or
-`logging.remove_file`; use `close` for a file or iterator. Closing an already
-closed resource is a no-op. At normal exit, tracked resources close in reverse
+handles (temporary files and directories, archives, SQLite connections, log
+files, streaming HTTP bodies, TCP streams, and TCP listeners) are registered
+with the runtime. Use the module's close function for an early close, such as
+`archive.close`, `sqlite.close`, `logging.remove_file`, `http.stream_close`,
+or `socket.close`; use `close` for a file or iterator. Closing an already
+closed resource is a no-op. Cancelled or failed tasks still unwind scopes,
+resources, and `defer` actions before their error is observed. At normal exit, tracked resources close in reverse
 registration order, every resource is attempted even if an earlier close
 fails, and the first failure is raised after cleanup finishes. A file iterator
 owns its file: closing the iterator closes the underlying file.
@@ -375,6 +420,13 @@ A timeout, output-limit breach, or operating-system launch failure is an
 explicit runtime error. The child inherits the current working directory and
 environment and runs with the caller's privileges; this is not a sandbox.
 
+`run_async(args, timeout=30.0, max_output_bytes=1048576)` has the same
+arguments, result shape, limits, and errors as `run`, but runs eagerly and
+returns an `AsyncTask`. A launch, timeout, or output-limit failure is captured
+on the task and raised on `await` or `resolve`. The deterministic test path is
+`tests.test_milestone4_async_io.AsyncFilesystemAndProcessTests.test_filesystem_and_process_async_functions_in_language`
+plus `test_every_filesystem_sync_function_has_an_async_variant`.
+
 ## HTTP client
 
 `std.http.request(url, method="GET", body=none, headers=none, timeout=10.0,
@@ -406,13 +458,148 @@ define var response: dict = {}
 func call http.request "https://example.invalid/status" -> response
 ```
 
-Network access is not required for other standard-library modules. Tests for
-HTTP behavior should use local fixtures rather than an external service.
+`request_async(url, method="GET", body=none, headers=none, timeout=10.0,
+max_bytes=1048576)` accepts the same arguments and enforces the same
+validation, redirect, TLS, timeout, and body-size rules as `request`. It runs
+the request eagerly, returns an `AsyncTask` whose value has the same response
+dictionary shape, and captures validation or transport errors on the task.
+
+### Streaming HTTP bodies
+
+`open_stream_async(url, method="GET", body=none, headers=none, timeout=10.0,
+max_bytes=1048576, chunk_size=65536)` returns an `AsyncTask` whose value is a
+streaming response handle registered with the runtime. `chunk_size` must be
+between 1 and 1,048,576 bytes. The handle exposes status and headers through
+`stream_status(body)` and `stream_headers(body)`. `stream_read(body,
+max_bytes=none)` requests at most the configured chunk size, or at most
+`max_bytes` (1 through 1,048,576 bytes) when given, from the underlying
+response, returns `b""` at end of stream, and raises
+`http-error` when the response exceeds the body limit. `stream_read_all(body)`
+drains the remaining body under the same limit. `stream_read_async`,
+`stream_read_all_async`, and `stream_close_async` are eager task variants with
+the same behavior. `stream_close(body)` is idempotent, unregisters the
+resource, and rejects later reads with `http-error`.
+
+Reads are demand-driven: opening a stream does not pre-read or drain the body
+in the background, so a consumer that stops calling `stream_read` leaves data
+in the underlying connection and applies backpressure. Request bodies, HTTP
+error statuses, redirects, credentials, TLS verification, and the timeout and
+size bounds follow the same policy as `request`.
+
+```hl
+import std.http as http
+
+async func define open_body url:string
+    func call http.open_stream_async url chunk_size=4096 max_bytes=65536 -> open_task
+    return await open_task
+endfunc
+```
+
+Deterministic test paths:
+`tests.test_milestone4_async_io.AsyncHttpTests.test_request_async_returns_response_and_captures_errors`,
+`test_streaming_http_bounded_chunks_limits_and_idempotent_close`, and
+`test_streaming_body_applies_backpressure_and_validation` use local HTTP
+fixtures or scripted responses only.
+
+## TCP sockets
+
+`std.socket` provides explicit IPv4 TCP client and listener primitives. Each
+network call is a blocking host call; the `_async` variants wrap the same
+operation eagerly in an `AsyncTask` and capture errors on the task. There is no
+background accept loop or implicit HTTP server helper.
+
+- `connect(host, port, timeout=none)` opens a connection. The host must be a
+  non-empty string without NUL characters, the port must be from 1 through
+  65535, and the timeout must be greater than zero and at most
+  `socket_max_timeout` (10 seconds by default). It returns a tracked TCP stream.
+- `listen(host, port=0, backlog=16, timeout=none)` binds and listens on an IPv4
+  address. The port is from 0 through 65535 (0 chooses an ephemeral port) and
+  the backlog is from 1 through 1024. It returns a tracked TCP listener.
+  `listener_address(listener)` returns `{"host": ..., "port": ...}`.
+- `accept(listener, timeout=none)` waits for one connection and returns a
+  tracked TCP stream using the accepted timeout. `peer_address(stream)` returns
+  `{"host": ..., "port": ...}`, or empty host and port 0 when the peer address
+  is unavailable.
+- `send(stream, data, max_bytes=none)` accepts a UTF-8 string, bytes, or
+  bytearray, returns the number of bytes sent, and rejects a payload larger
+  than the send limit (1 MiB by default, up to 64 MiB). `receive(stream,
+  max_bytes=none)` returns up to the requested bytes (64 KiB by default),
+  returning `b""` when the peer closes; an explicit bound must be from 1
+  through `socket_max_bytes`.
+- `close(stream_or_listener)` closes either handle idempotently and
+  unregisters it from the runtime. Closing a listener stops future accepts;
+  closing a stream makes later sends and receives fail with `socket-error`.
+  Remaining handles close in reverse registration order at runtime cleanup.
+
+Transport and closed-handle failures raise a `StdLibError` with kind `socket`
+and code `socket-error`; socket timeouts use kind `timeout` and code
+`timeout-error`. Argument and handle-type validation errors remain `TypeError`
+or `ValueError`; the async variants capture all of these on the returned task.
+
+```hl
+import std.socket as sock
+
+async func define open_listener host:string
+    func call sock.listen_async host 0 timeout=1.0 -> listen_task
+    return await listen_task
+endfunc
+```
+
+Deterministic test path:
+`tests.test_milestone4_async_io.AsyncSocketTests.test_socket_async_round_trip_addresses_and_limits`
+and `test_socket_timeout_and_connection_errors` use loopback sockets with
+explicit timeouts and short-lived connections. `std.socket` is IPv4-only, not
+TLS, and not a sandbox.
+
+## Asynchronous standard-library APIs
+
+All `_async` standard-library functions are eager task wrappers. The operation
+runs when the function is called, the returned `AsyncTask` is already
+completed or failed, and any exception is raised when the task is awaited or
+resolved or reported at the program/test unhandled-failure boundary. They do
+not move work to another thread and do not provide non-blocking system I/O;
+the scheduler is single-threaded and deterministic. `std.time.sleep_async` is
+the timer primitive that cooperates with `VirtualClock`; awaiting it advances
+virtual time without sleeping. Current tasks and timers are visible to the
+debugger and to runtime timeout diagnostics (see the master reference).
+
+| Async API | Deterministic test path |
+| --- | --- |
+| `std.fs.*_async` | `tests.test_milestone4_async_io.AsyncFilesystemAndProcessTests.test_every_filesystem_sync_function_has_an_async_variant`, `test_filesystem_async_variants_round_trip_and_capture_errors`, `test_filesystem_and_process_async_functions_in_language` |
+| `std.process.run_async` | `tests.test_milestone4_async_io.AsyncFilesystemAndProcessTests.test_filesystem_and_process_async_functions_in_language` |
+| `std.http.request_async` | `tests.test_milestone4_async_io.AsyncHttpTests.test_request_async_returns_response_and_captures_errors` |
+| `std.http.open_stream_async`, `stream_read_async`, `stream_read_all_async`, `stream_close_async` | `tests.test_milestone4_async_io.AsyncHttpTests.test_streaming_http_bounded_chunks_limits_and_idempotent_close`, `test_streaming_body_applies_backpressure_and_validation` |
+| `std.socket.connect_async`, `listen_async`, `accept_async`, `send_async`, `receive_async`, `close_async` | `tests.test_milestone4_async_io.AsyncSocketTests.test_socket_async_round_trip_addresses_and_limits`, `test_socket_timeout_and_connection_errors` |
+| `std.time.sleep_async`, `advance`, `VirtualClock` | `tests.test_milestone4_async_io.VirtualClockAndSchedulerTests.test_timers_fire_in_deadline_then_submission_order`, `test_await_timer_advances_virtual_clock_without_blocking`, `test_virtual_clock_sleep_advance_and_suspended_timers`, `test_real_sleep_interrupts_on_deadline_and_cancellation` |
+
+Time and randomness have injectable host-runtime seams, filesystem and
+subprocess tests use isolated temporary fixtures, HTTP tests use local servers,
+and socket tests use loopback connections. No standard-library operation is a
+security sandbox.
+
+### 1.4 compatibility and migration notes
+
+- Every 1.4 synchronous standard-library API keeps its name, arguments,
+  return shape, limits, and blocking behavior. The async variants, streaming
+  HTTP API, `std.socket`, and `VirtualClock` are additive in 1.5.
+- A newly adopted async variant executes eagerly and does not raise at the call
+  site. Existing code that expects a synchronous exception immediately must
+  either call the synchronous function or `await`/resolve the returned task;
+  otherwise the failure remains captured and surfaces as an unhandled task
+  failure at program or test exit.
+- `std.http.request` and `std.time.sleep` remain blocking. Replace a call
+  inside an `async func` with the async variant or timer; the checker reports
+  synchronous standard-library calls in async functions with the
+  `blocking-call-in-async` warning.
+- Debugger JSON events gain a `tasks` field and the interactive debugger gains
+  `tasks`, `suspend`, `resume`, and `cancel`. Consumers that ignore unknown
+  fields continue to work. The test runner's timeout environment variable and
+  async diagnostics are new; existing non-async tests keep their results.
 
 ## Stability and async policy
 
 The standard-library API baseline is version 1.0, bundled with the YubaLANG
-1.4 runtime. The runtime version selects the standard-library API; a project
+runtime. The runtime version selects the standard-library API; a project
 manifest does not pin standard-library modules separately.
 
 - New modules and functions may be added compatibly within a minor runtime
@@ -427,9 +614,9 @@ manifest does not pin standard-library modules separately.
 - Platform or network APIs must document their side effects, resource limits,
   and error behavior. Standard-library exceptions are source-located.
 
-The 1.4 API is synchronous. YubaLANG has no event loop, cancellation model, or
-concurrent task semantics, so asynchronous I/O is deferred; the HTTP client
-and sleep operation block the calling program. Time and randomness have
-injectable host-runtime seams, filesystem and subprocess tests use isolated
-temporary fixtures, and HTTP tests use local servers. No standard-library
-operation is a security sandbox.
+YubaLANG 1.5 adds deterministic asynchronous task scheduling, cancellation,
+timers, and the async standard-library variants described above while keeping
+the 1.4 synchronous APIs unchanged. The scheduler is single-threaded; there is
+no thread pool, event loop, or implicit parallelism. Blocking standard-library
+calls inside async functions are diagnosed rather than silently treated as
+asynchronous.

@@ -655,6 +655,77 @@ def _match_case_patterns(
     return patterns, has_else
 
 
+_BLOCKING_STDLIB_FUNCTIONS: dict[str, frozenset[str]] = {
+    "fs": frozenset({
+        "read_text", "write_text", "read_bytes", "write_bytes",
+        "atomic_write_text", "atomic_write_bytes", "replace", "exists",
+        "is_file", "is_dir", "size", "modified", "list_dir", "list_files",
+        "expand", "mkdir", "remove_file",
+    }),
+    "process": frozenset({"run"}),
+    "http": frozenset({
+        "request", "stream_read", "stream_read_all", "stream_close",
+    }),
+    "socket": frozenset({
+        "connect", "listen", "accept", "send", "receive", "close",
+    }),
+    "time": frozenset({"sleep"}),
+}
+
+
+def _std_module_aliases(lines: list[str]) -> dict[str, str]:
+    """Map imported standard-library aliases to their module name."""
+    aliases: dict[str, str] = {}
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        try:
+            parts = list(tokenize_line(stripped))
+        except SyntaxError:
+            continue
+        if not parts or parts[0] != "import" or len(parts) < 2:
+            continue
+        target = parts[1]
+        if not target.startswith("std."):
+            continue
+        module = target[4:]
+        if len(parts) >= 4 and parts[2] == "as":
+            alias = parts[3]
+        else:
+            alias = module.split(".")[-1]
+        aliases[alias] = module
+    return aliases
+
+
+def _blocking_async_call(
+    parts: list[str], aliases: dict[str, str]
+) -> str | None:
+    """Return the blocking stdlib function name called by this line, if any."""
+    if len(parts) < 3 or parts[0] != "func" or parts[1] != "call":
+        return None
+    name = parts[2].split("<", 1)[0]
+    module: str | None = None
+    function: str | None = None
+    if name.startswith("std."):
+        pieces = name.split(".")
+        if len(pieces) >= 3:
+            module = pieces[1]
+            function = pieces[-1]
+    if module is None:
+        for alias, alias_module in aliases.items():
+            prefix = alias + "."
+            if name.startswith(prefix):
+                module = alias_module
+                function = name[len(prefix):].split(".")[0]
+                break
+    if module is None or function is None:
+        return None
+    if function in _BLOCKING_STDLIB_FUNCTIONS.get(module, frozenset()):
+        return f"{module}.{function}"
+    return None
+
+
 def check_types_detailed(
     lines: list[str], strict: bool = False
 ) -> list[CheckDiagnostic]:
@@ -670,6 +741,7 @@ def check_types_detailed(
     function_parameters: dict[str, list[tuple[str, str | None]]] = {}
     function_returns: list[str | None] = []
     async_functions: list[bool] = []
+    std_aliases = _std_module_aliases(lines)
     constants: set[str] = set()
     function_depth = 0
     block_stack: list[str] = []
@@ -781,17 +853,18 @@ def check_types_detailed(
         if not parts:
             continue
         command = parts[0]
-        if (
-            async_functions
-            and async_functions[-1]
-            and command in ("wait", "open", "file", "ffi", "text")
-        ):
-            report(
-                line_number,
-                "Blocking call is not allowed inside async function.",
-                "blocking-call-in-async",
-                "warning",
+        if async_functions and async_functions[-1]:
+            blocking = (
+                command in ("wait", "open", "file", "ffi", "text")
+                or _blocking_async_call(parts, std_aliases) is not None
             )
+            if blocking:
+                report(
+                    line_number,
+                    "Blocking call is not allowed inside async function.",
+                    "blocking-call-in-async",
+                    "warning",
+                )
         if "await" in parts and (
             not async_functions or not async_functions[-1]
         ):

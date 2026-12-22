@@ -105,6 +105,13 @@ _STATIC = (
         "func define parse value:mystery\nendfunc",
     ),
     DiagnosticInfo(
+        "blocking-call-in-async",
+        "warning",
+        "Blocking call inside async function",
+        "A synchronous blocking command or standard-library call appears " "inside an async function; use its async variant or an await point " "where one exists.",
+        "async func define load\n    wait 1\nendfunc",
+    ),
+    DiagnosticInfo(
         "constant-reassignment",
         "error",
         "Constant reassignment",

@@ -76,10 +76,45 @@ def _is_hook_file(path: Path) -> bool:
     return path.name in _HOOK_NAMES or path.name.endswith(_HOOK_SUFFIXES)
 
 
+def _timeout_grace(timeout: float) -> float:
+    """Allow the interpreter to self-diagnose before the host kills it."""
+    return max(0.5, min(2.0, timeout * 0.1))
+
+
+def _partial_output(stdout: object, stderr: object) -> str:
+    pieces: list[str] = []
+    for stream in (stdout, stderr):
+        if stream is None:
+            continue
+        if isinstance(stream, bytes):
+            text = stream.decode("utf-8", errors="replace")
+        else:
+            text = str(stream)
+        normalized = _normalize_newlines(text)
+        if normalized:
+            pieces.append(normalized)
+    return "".join(pieces).strip()
+
+
+def _timeout_detail(
+    timeout: float, stdout: object, stderr: object, prefix: str = ""
+) -> str:
+    detail = f"{prefix}timed out after {timeout:g} seconds"
+    partial = _partial_output(stdout, stderr)
+    if partial:
+        return detail + "\npartial output:\n" + partial
+    return detail + "\nno partial output or async diagnostics were captured"
+
+
 def _run_hook(path: Path, timeout: float) -> str | None:
     """Run one setup/teardown hook; return an error message or ``None``."""
     if not path.is_file():
         return None
+    environment = {
+        **os.environ,
+        "PYTHONIOENCODING": "utf-8",
+        "YUBALANG_TEST_TIMEOUT": f"{timeout:g}",
+    }
     try:
         result = subprocess.run(
             _interpreter_command(path),
@@ -88,12 +123,17 @@ def _run_hook(path: Path, timeout: float) -> str | None:
             text=True,
             encoding="utf-8",
             errors="replace",
-            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
-            timeout=timeout,
+            env=environment,
+            timeout=timeout + _timeout_grace(timeout),
             check=False,
         )
-    except subprocess.TimeoutExpired:
-        return f"{path.name} timed out after {timeout:g} seconds"
+    except subprocess.TimeoutExpired as error:
+        return _timeout_detail(
+            timeout,
+            getattr(error, "stdout", None),
+            getattr(error, "stderr", None),
+            prefix=f"{path.name}: ",
+        )
     except (OSError, UnicodeError) as error:
         return f"{path.name}: {error}"
     if result.returncode != 0:
@@ -133,7 +173,11 @@ def _run_output_case(
     coverage_path: str | None = None
     coverage_hits: dict[str, dict[int, int]] = {}
     coverage_branches: dict[str, set[int]] = {}
-    environment = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    environment = {
+        **os.environ,
+        "PYTHONIOENCODING": "utf-8",
+        "YUBALANG_TEST_TIMEOUT": f"{timeout:g}",
+    }
     if debug_events:
         environment["YUBALANG_DEBUG_EVENTS"] = debug_events
     try:
@@ -153,7 +197,7 @@ def _run_output_case(
             encoding="utf-8",
             errors="replace",
             env=environment,
-            timeout=timeout,
+            timeout=timeout + _timeout_grace(timeout),
             check=False,
         )
         if coverage_path is not None:
@@ -161,9 +205,15 @@ def _run_output_case(
             coverage_branches = read_coverage_branches(coverage_path)
     except (OSError, UnicodeError) as error:
         return CaseResult(name, "ERROR", str(error))
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as error:
         return CaseResult(
-            name, "ERROR", f"timed out after {timeout:g} seconds"
+            name,
+            "ERROR",
+            _timeout_detail(
+                timeout,
+                getattr(error, "stdout", None),
+                getattr(error, "stderr", None),
+            ),
         )
     finally:
         if coverage_path is not None:
@@ -201,9 +251,10 @@ def _run_in_language_case(
     filter_pattern: str | None,
     coverage: bool,
     debug_events: str | None = None,
+    timeout: float | None = None,
 ) -> list[CaseResult]:
     results = run_in_language_tests(
-        source, str(program), filter_pattern, coverage, debug_events
+        source, str(program), filter_pattern, coverage, debug_events, timeout
     )
     cases: list[CaseResult] = []
     for result in results:
@@ -372,7 +423,7 @@ def run_tests(
                 indexed[index] = [CaseResult(program.name, "ERROR", hook_error)]
                 continue
             indexed[index] = _run_in_language_case(
-                program, source, filter_pattern, coverage, debug_events
+                program, source, filter_pattern, coverage, debug_events, timeout
             )
             for hook in _hooks_for(program, "teardown"):
                 hook_error = _run_hook(hook, timeout)

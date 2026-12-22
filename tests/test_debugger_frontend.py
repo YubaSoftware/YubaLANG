@@ -101,6 +101,48 @@ class DebuggerFrontendTests(unittest.TestCase):
         self.assertIn("All breakpoints cleared.", output)
         self.assertIn("No breakpoints.", output)
 
+    def test_async_task_commands_list_suspend_resume_and_cancel(self):
+        from lang.async_runtime import VirtualClock
+
+        debugger, _, lines = attach_frontend(
+            [
+                "tasks",
+                "suspend 1",
+                "tasks",
+                "resume std.time.sleep_async",
+                "tasks",
+                "cancel 2",
+                "suspend",
+                "suspend 99",
+                "continue",
+            ]
+        )
+        debugger.add_breakpoint(4, "tasks.yl")
+        runtime = Runtime(debugger=debugger, clock=VirtualClock())
+        execute_lines(
+            [
+                "import std.time as time",
+                "func call time.sleep_async 2 -> first",
+                "func call time.sleep_async 2 -> second",
+                "define var marker: int = 1",
+            ],
+            runtime,
+            "tasks.yl",
+        )
+        output = "\n".join(lines)
+        self.assertIn("#1 std.time.sleep_async [pending] at tasks.yl:2", output)
+        self.assertIn("#2 std.time.sleep_async [pending] at tasks.yl:3", output)
+        self.assertIn(
+            "Task #1 std.time.sleep_async is now suspended.", output
+        )
+        self.assertIn(
+            "#1 std.time.sleep_async [suspended] at tasks.yl:2", output
+        )
+        self.assertIn("Task #1 std.time.sleep_async is now pending.", output)
+        self.assertIn("Task #2 std.time.sleep_async is now cancelled.", output)
+        self.assertIn("Usage: suspend <id|name>", output)
+        self.assertIn("No async task matches '99'.", output)
+
     def test_eof_continues_execution(self):
         debugger, _, lines = attach_frontend([])
         debugger.add_breakpoint(1)

@@ -37,6 +37,7 @@ LSP uses severity `1` for errors and `2` for warnings.
 | `unreachable-code` | warning | A statement follows an unconditional exit in the same block. |
 | `shadowed-variable` | warning | A block declaration hides an enclosing variable. |
 | `invalid-annotation` | warning | Strict mode found an unknown or unparseable annotation. |
+| `blocking-call-in-async` | warning | An async function uses a synchronous blocking command or standard-library call. |
 | `constant-reassignment` | error | A `define const` variable or immutable record field was reassigned or converted. |
 | `non-exhaustive-match` | error | A `match` omits enum variants and has no `else`, or no case matched at runtime. |
 | `invalid-pattern` | error | A `match`/`case` pattern is malformed or cannot be applied. |

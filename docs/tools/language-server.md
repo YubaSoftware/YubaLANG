@@ -99,9 +99,15 @@ registers.
 - Go to definition for declared variables, function parameters, and functions.
 - Go to definition, hover, completion, signature help, and workspace symbols
   for public functions in imported project dependencies.
-- Hover documentation for language commands, built-ins, and types.
+- Hover documentation for language commands, built-ins, async commands and
+  types, and types.
 - Completion for commands, types, and symbols in open documents and
-  namespaced project dependency functions.
+  namespaced project dependency functions, including `await` and async task
+  commands.
+- Semantic tokens for keywords (including `await` and `private`), types,
+  functions, variables, parameters, and other symbols.
+- Folding ranges for blocks, including `async func` and
+  `async func private define` bodies, and contiguous `###` comment regions.
 - Signature help for user-defined functions and imported project functions.
 - Find references and rename for symbols in open documents.
 - Workspace index for `.yl` files under initialized workspace folders, so
@@ -124,7 +130,11 @@ Ambiguous workspace matches are not renamed. Project imports are resolved
 against the nearest project's checked lockfile and installed package contents.
 Unavailable imports produce diagnostics, and resolution never downloads
 packages. Dependency symbols are read-only. Completion and signature help are
-best-effort suggestions, not a complete semantic type engine.
+best-effort suggestions, not a complete semantic type engine. Async syntax is
+supported stably across completion, hover, semantic tokens, and folding; the
+regression tests are
+`py -m unittest tests.test_lsp.LanguageServerTests.test_async_completion_hover_semantic_tokens_and_folding`
+and the async formatter test in `tests.test_formatter`.
 
 ## Try it
 

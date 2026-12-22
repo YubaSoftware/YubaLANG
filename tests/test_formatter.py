@@ -93,6 +93,39 @@ class FormatterTests(unittest.TestCase):
             "endfunc\n",
         )
 
+    def test_formats_async_functions_blocks_and_await_idempotently(self):
+        source = (
+            "async func define load task\n"
+            "if task\n"
+            "define var value: int = await task\n"
+            "return value\n"
+            "endif\n"
+            "endfunc\n"
+            "async func private define hidden\n"
+            "loop for 2\n"
+            "wait 0\n"
+            "endloop\n"
+            "return 1\n"
+            "endfunc\n"
+        )
+        expected = (
+            "async func define load task\n"
+            "    if task\n"
+            "        define var value: int = await task\n"
+            "        return value\n"
+            "    endif\n"
+            "endfunc\n"
+            "async func private define hidden\n"
+            "    loop for 2\n"
+            "        wait 0\n"
+            "    endloop\n"
+            "    return 1\n"
+            "endfunc\n"
+        )
+        formatted = format_source(source)
+        self.assertEqual(formatted, expected)
+        self.assertEqual(format_source(formatted), formatted)
+
     def test_formats_expression_conditions_and_loop_blocks(self):
         self.assertEqual(
             format_source(

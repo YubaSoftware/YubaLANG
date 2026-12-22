@@ -392,19 +392,28 @@ class Runtime:
                 cancellation.check()
             self.check_timeout()
             return
-        # Real sleeps use time.sleep. Split the wait only when a cancellation
-        # token is supplied so a cancelled wait can stop early.
-        if cancellation is None:
+        # Real sleeps use time.sleep. Split the wait when cancellation or a
+        # runtime deadline must interrupt it, so neither can oversleep.
+        if cancellation is None and self.deadline_at is None:
             time.sleep(duration)
-        else:
-            import time as _time
-            deadline = _time.monotonic() + duration
-            while True:
+            self.check_timeout()
+            return
+        import time as _time
+        deadline = _time.monotonic() + duration
+        while True:
+            if cancellation is not None:
                 cancellation.check()
-                remaining = deadline - _time.monotonic()
-                if remaining <= 0:
+            self.check_timeout()
+            remaining = deadline - _time.monotonic()
+            if remaining <= 0:
+                break
+            wait = min(remaining, 0.05)
+            if self.deadline_at is not None:
+                budget = self.deadline_at - self.clock()
+                if budget <= 0:
                     break
-                _time.sleep(min(remaining, 0.05))
+                wait = min(wait, budget)
+            _time.sleep(wait)
         self.check_timeout()
 
     def async_diagnostics(self) -> str:

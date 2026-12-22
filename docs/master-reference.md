@@ -6,7 +6,9 @@ annotations, runtime, modules, package workflow, formatter, test runner and
 coverage, debugger, language server, and native C interface. The focused guides
 linked below provide additional installation and operational detail.
 
-YubaLANG 1.4 is complete, so this reference covers implemented 1.4 behavior. The
+YubaLANG 1.4 is complete, so this reference documents implemented 1.4 behavior
+and the delivered 1.5 capabilities (interpreter speed, bytecode engine and
+cache, profiling, and Milestone 4 concurrency and asynchronous I/O). The
 released checklist is archived in the
 [1.4 roadmap](roadmap/1.4.md) and [1.4 checklist](roadmap/1.4-checklist.md). The
 active 1.5 plan is the [1.5 checklist](../todo.md) and
@@ -24,6 +26,8 @@ active 1.5 plan is the [1.5 checklist](../todo.md) and
 - [Commands and built-ins](#commands-and-built-ins)
 - [Control flow](#control-flow)
 - [Functions](#functions)
+  - [Async functions, tasks, and await](#async-functions-tasks-and-await)
+  - [Ordering, fairness, and virtual time](#ordering-fairness-and-virtual-time)
 - [Records](#records)
 - [Enums and matching](#enums-and-matching)
 - [Errors, assertions, and cleanup](#errors-assertions-and-cleanup)
@@ -521,9 +525,11 @@ explicit type arguments in `func call`; runtime inference is limited to
 annotated parameters. Typed function annotations enforce parameter and return
 values; typed function references can be used by `map` and `filter`.
 
-### Initial async functions
+### Async functions, tasks, and await
 
-The first async slice adds `async func` declarations and `await` expressions:
+YubaLANG 1.5 Milestone 4 adds deterministic structured concurrency and
+asynchronous standard-library I/O. `async func` declarations return
+`AsyncTask` values and `await` expressions resolve them:
 
 ```hl
 async func define load_value -> int
@@ -537,15 +543,26 @@ async func define caller -> int
 endfunc
 ```
 
-An async function call creates an `AsyncTask`. `await` is valid only inside
-another async function and resolves the task's value, or re-raises the task's
-error. The initial runtime executes async function bodies eagerly and does not
-yet provide asynchronous I/O. The scheduler is single-threaded and uses FIFO
-creation order; it does not interleave eager task bodies.
+An async function call creates an `AsyncTask`, executes the function body
+eagerly on the calling thread, captures either its return value or exception
+on the task, and submits the task to the runtime scheduler before returning.
+There is no background thread, thread pool, or event loop: a completed call
+returns an already completed or failed task, and side effects occur at call
+time rather than at `await` time. Tasks have a task id assigned in submission
+order, a name, source location, state (`completed`, `failed`, `pending`,
+`suspended`, or `cancelled`), and cancellation token.
 
-Use `spawn` to register a task in the scheduler, `cancel` to cancel a task or
-token, and `task group create` with `failfast` or `aggregate` to structure
-task lifetimes:
+`await <expr>` is valid only inside an async function and resolves the task's
+value, or re-raises the task's captured error. Awaiting a pending timer advances
+the runtime clock to the timer's deadline; awaiting a suspended pending task
+reports an error until it is resumed. Await points are cancellation points.
+`define var <name>: <type> = await <expr>` is accepted as a declaration
+initializer in addition to the usual `func call ... -> task` form. The
+built-in async types `AsyncTask`, `CancellationToken`, `Channel`, `Deadline`,
+and `TaskGroup` are accepted in type annotations.
+
+Use `spawn` to call an async function and assign its task in the scheduler, and
+`task group create` with `failfast` or `aggregate` to structure task lifetimes:
 
 ```hl
 task group create aggregate -> group
@@ -557,38 +574,170 @@ task group cancel group
 
 `task group wait` returns all values in task creation order. A fail-fast group
 cancels remaining tasks and raises the first error. An aggregate group waits
-for every task and raises `TaskGroupError` containing all errors.
+for every task, records every failure in creation order, and raises
+`TaskGroupError` containing all errors. Nested groups propagate an inner group's
+error as a single task failure to the enclosing group, and partially completed
+work from successful tasks remains observable in task results and shared
+output. `task group cancel` requests cancellation of every member.
+
+#### Ordering, fairness, and virtual time
+
+The default scheduler is single-threaded and deterministic for a fixed
+program. Its guarantees are precise:
+
+- Eager task bodies run synchronously on the calling thread and are never
+  interleaved or preempted by another task. Submission order is therefore the
+  execution order for side effects in eagerly evaluated bodies.
+- Task ids and the scheduler's FIFO ready queue follow submission order. The
+  scheduler never reorders queued tasks, assigns priorities, or steals work.
+- Pending timers created by `std.time.sleep_async` fire in ascending
+  `(deadline, submission sequence)` order. Equal deadlines fire in submission
+  order; a later timer never overtakes an earlier timer with the same deadline.
+  A fixed program with fixed timer submissions therefore has a fixed task and
+  timer order.
+- Suspended pending tasks are skipped by pending-timer runs. Awaiting a pending
+  task advances the clock to the earliest runnable timer until that task
+  completes; if only suspended timers remain, awaiting raises an error rather
+  than hanging.
+- Fairness means deterministic service of runnable queued tasks and timers in
+  the order above. There is no wall-clock fairness, parallel progress, or time
+  slicing: a task that blocks the single scheduler thread delays every other
+  task, and a loop is cancellable only at its cooperative loop-boundary or
+  await checks. Long-running synchronous calls inside async code are
+  diagnosed statically instead of being faked as asynchronous work.
+
+Timer order, virtual-clock advancement, and FIFO ordering are tested
+deterministically by
+`tests.test_milestone4_async_io.VirtualClockAndSchedulerTests`
+(`test_timers_fire_in_deadline_then_submission_order`,
+`test_await_timer_advances_virtual_clock_without_blocking`,
+`test_virtual_clock_sleep_advance_and_suspended_timers`,
+`test_real_sleep_interrupts_on_deadline_and_cancellation`, and
+`test_fixed_fifo_scheduler_order_and_identity`).
+
+`VirtualClock` is callable and passed to the host as `Runtime(clock=VirtualClock())`;
+with it, `std.time.sleep_async`, awaiting timers, and `Runtime.sleep` advance
+virtual time without sleeping on the wall clock. `std.time.advance(seconds)`
+manually advances a virtual clock and returns the new time, raising an error if
+the runtime has no virtual clock. `Runtime.set_timeout(seconds)` installs a
+cooperative deadline budget; statement boundaries, loop boundaries, and
+cooperative sleeps check it, and `Runtime.check_timeout()` reports the active
+timeout with `Runtime.async_diagnostics()`. The interpreter is selected when a
+deadline is active so every statement is checked.
+
+#### Cancellation, channels, and deadlines
 
 Cancellation tokens are first-class values. `cancel create -> token`,
 `cancel token`, `cancel check token`, and
 `cancel is_cancelled token -> destination` create, request, check, and inspect
-cancellation. Await points and loop boundaries check the current task's
-cancellation token.
-
-The checker warns about blocking `wait`, `open`, `file`, `ffi`, and `text`
-commands inside async functions; use an async API when one is available.
+cancellation. Await points, loop boundaries, cooperative sleeps, and `select`
+check the current task's cancellation token. Cancelling a task marks it
+`cancelled`, requests its token, and drops any pending timer; awaiting or
+resolving it raises `CancellationError`. Cancellation never skips cleanup.
 
 Channels are first-class values. `channel create unbounded -> channel` and
-`channel create bounded <capacity> -> channel` create channels. `channel send`
-and `channel receive` transfer values; bounded sends raise `ChannelFullError`
-when the buffer is full. `channel close` closes a channel.
+`channel create bounded <capacity> -> channel` create channels; capacity must
+be positive. `channel send` and `channel receive` transfer values; bounded
+sends raise `ChannelFullError` when the buffer is full, receiving from an empty
+channel raises `ChannelEmptyError`, and operations on a closed channel raise
+`ChannelClosedError`. `channel close` closes a channel.
 
 `select channel <channel> [cancel <token>] [timeout <seconds>] -> destination`
 returns a dictionary with `kind=channel` and `value`, `kind=cancelled`, or
-`kind=timeout`. With no timeout, an empty channel is a nonblocking error;
-with a timeout, select waits until a value arrives or the deadline expires.
+`kind=timeout`. With no timeout, an empty channel is a nonblocking error; with
+a timeout, select waits for the channel or deadline (a zero timeout immediately
+yields `timeout` when empty). Cancellation is checked before and after waiting.
 
 `deadline create <seconds> -> deadline`, `deadline remaining`, and
 `deadline expired` provide first-class deadlines. `timeout create`,
-`timeout remaining`, and `timeout expired` provide the equivalent
-first-class timeout value. The scheduler and deadlines use the runtime clock,
-so tests can inject a virtual clock.
+`timeout remaining`, and `timeout expired` provide the equivalent first-class
+timeout value. Deadlines and timeouts reject negative durations and use the
+runtime clock, so virtual-clock tests are deterministic.
+
+#### Shared state, failures, and cleanup
 
 Async task captures are reference-based, as with closures. Shared mutable
-collections and records therefore remain shared between tasks; the FIFO
-scheduler makes creation order deterministic, but code must not depend on
-parallel execution. An unawaited task error is raised at program exit. Resource
-cleanup and `defer` still run on task completion, failure, and cancellation.
+collections and records therefore remain shared between tasks. The single
+threaded, non-interleaving model prevents data races in the host sense, but it
+does not make mutation order independent of the explicit ordering rules above,
+and it does not provide parallelism or thread safety. Code must not depend on
+background execution or on interleavings beyond the stated guarantees.
+
+Task failures never terminate the process silently while a task is still
+unobserved. A task captures its error and raises it when awaited or resolved.
+An unawaited failed task is raised at the program-exit boundary; an in-language
+test that would otherwise pass is reported as failed with
+`unhandled async task failure: ...`. In a `failfast` group the first error is
+raised and remaining tasks are cancelled; an `aggregate` group raises
+`TaskGroupError` after every task is resolved. `try`/`catch` can observe the
+re-raised error at await time.
+
+Resource cleanup, `finally`, and `defer` run when a task completes, fails, or is
+cancelled, and registered resources unwind in reverse registration order even
+when cleanup of one resource fails. Cancellation therefore cannot skip
+resource cleanup. See the standard-library reference for tracked resource
+types.
+
+The checker reports the `blocking-call-in-async` warning (severity `warning`,
+code shared with `check --json` and `explain`) when an async function uses
+blocking `wait`, `open`, `file`, `ffi`, or `text` commands, or synchronous
+standard-library calls `std.fs.*`, `std.process.run`, `std.http.request`,
+`std.socket.connect`/`listen`/`accept`/`send`/`receive`/`close`, or
+`std.time.sleep`. Detection follows `import std.<module> as <alias>` aliases as
+well as qualified `std.<module>.<function>` calls, and does not flag the
+`_async` variants. Use an async API or timer inside async functions.
+
+#### Async standard-library APIs and deterministic test paths
+
+All `_async` standard-library functions are eager `AsyncTask` wrappers: the
+operation runs when called, result or exception is captured on the task, and
+errors surface at await/resolve or at the unhandled-failure boundary. They do
+not move work to another thread. Available APIs are `std.fs.*_async` (one
+variant for every filesystem function), `std.process.run_async`,
+`std.http.request_async`, the streaming HTTP functions
+`std.http.open_stream_async` and `stream_read_async`/`stream_read_all_async`/`stream_close_async`
+(with synchronous `stream_status`, `stream_headers`, `stream_read`,
+`stream_read_all`, and `stream_close`), TCP socket primitives and their
+`_async` variants in `std.socket`, and the timer/virtual-clock functions
+`std.time.sleep_async` and `std.time.advance`. Full signatures, limits, error
+codes, backpressure behavior, lifecycle rules, and per-API deterministic test
+paths are in the [standard-library reference](features/standard-library.md#asynchronous-standard-library-apis).
+
+Language and tooling deterministic test paths:
+
+| Area | Test path |
+| --- | --- |
+| Async functions, await, errors, unhandled failures | `tests.test_milestone4_async.Milestone4AsyncTests` (`test_async_function_and_await_resolve_eager_task`, `test_async_function_error_is_raised_at_await`, `test_timeout_value_and_unhandled_failure_policy`) |
+| Blocking-call diagnostics | `tests.test_milestone4_async.Milestone4AsyncTests.test_checker_diagnoses_blocking_call_in_async_function`, `test_checker_diagnoses_blocking_stdlib_calls_through_aliases` |
+| Scheduler order, fairness, timers, virtual clock | `tests.test_milestone4_async_io.VirtualClockAndSchedulerTests` |
+| Cancellation cleanup, nested groups, partial work, error aggregation | `tests.test_milestone4_async_io.CancellationAndGroupTests.test_cancellation_runs_defer_and_resource_cleanup`, `test_nested_groups_partial_work_and_error_aggregation` |
+| Channels, select, deadlines, groups | `tests.test_milestone4_async.Milestone4AsyncTests.test_channels_bounded_backpressure_and_select`, `test_task_group_wait_and_aggregate_errors`, `test_failfast_group_cancels_remaining_tasks`, `test_deadline_and_select_timeout`, `test_cancellation_token_and_select_cancellation` |
+| Debugger task commands | `tests.test_debugger.DebuggerTests.test_events_list_tasks_and_expose_task_controls`, `tests.test_debugger_frontend.DebuggerFrontendTests.test_async_task_commands_list_suspend_resume_and_cancel` |
+| Async headless runner | `tests.test_runner.TestRunnerTests.test_in_language_timeout_cancels_tasks_and_cleans_resources`, `test_in_language_unhandled_task_failure_is_reported`, `test_cli_in_language_timeout_reports_partial_output`, `test_cli_output_timeout_reports_partial_output_and_diagnostics`, `test_cli_setup_hook_timeout_reports_diagnostics`, `test_subprocess_timeout_detail_includes_partial_output` |
+| Formatter async syntax | `tests.test_formatter.FormatterTests.test_formats_async_functions_blocks_and_await_idempotently` |
+| LSP async syntax | `tests.test_lsp.LanguageServerTests.test_async_completion_hover_semantic_tokens_and_folding` |
+
+#### 1.4 compatibility and migration notes
+
+- Existing 1.4 synchronous APIs retain their names, arguments, return shapes,
+  limits, and blocking behavior. Async variants, streaming HTTP, `std.socket`,
+  `VirtualClock`, and task debugger/runner diagnostics are additive in 1.5.
+- An async variant captures errors on its returned task rather than raising at
+  the call site. Code migrated from a synchronous API to its `_async` variant
+  must await or resolve the task (or observe the unhandled-failure boundary)
+  instead of relying on immediate exception propagation.
+- Async function bodies execute eagerly, not on a background thread. Side
+  effects and errors happen during the call; awaiting a completed task simply
+  retrieves the value or re-raises the captured error. This is an intentional
+  semantic difference from deferred scheduler models and is the rule for 1.5
+  code; synchronous 1.4 code is unaffected.
+- Adding async syntax to a 1.4 file does not change synchronous execution, but
+  new async code inherits the warning for blocking standard-library calls,
+  the deterministic timer ordering, and the unhandled-task failure policy.
+- Debugger JSON events add a `tasks` array. Existing consumers that ignore
+  unknown fields continue to work. Test-runner timeouts now report partial
+  output, async diagnostics, and clean up pending tasks/resources; existing
+  non-async test results are unchanged.
 
 ## Records
 
@@ -783,22 +932,33 @@ details.
 
 The bundled runtime provides the reserved `std.*` modules: `std.path`,
 `std.fs`, `std.time`, `std.random`, `std.math`, `std.json`, `std.encoding`,
-`std.process`, `std.http`, `std.csv`, `std.url`, `std.hash`, `std.regex`,
-`std.glob`, `std.tempfile`, `std.archive`, `std.sqlite`, `std.uuid`,
-`std.decimal`, `std.statistics`, `std.logging`, `std.terminal`, `std.env`,
-`std.io`, and `std.sys`. Import a module and call its functions with
+`std.process`, `std.http`, `std.socket`, `std.csv`, `std.url`, `std.hash`,
+`std.regex`, `std.glob`, `std.tempfile`, `std.archive`, `std.sqlite`,
+`std.uuid`, `std.decimal`, `std.statistics`, `std.logging`, `std.terminal`,
+`std.env`, `std.io`, and `std.sys`. Import a module and call its functions with
 `func call namespace.function`; see the
 [standard-library reference](features/standard-library.md) for APIs, limits, and
 security behavior. Bundled modules do not appear in manifests or lockfiles and
-are available offline; only `std.http` uses the network.
+are available offline; only `std.http` and `std.socket` use the network.
 
 The API baseline is 1.0 and follows the YubaLANG runtime version. Paths use
 host-platform semantics, text APIs use strict UTF-8, and filesystem writes
 avoid overwriting by default. Process execution uses argument arrays without a
 shell and enforces time and output limits. HTTP uses verified TLS, bounded
-redirects and responses, origin-aware credential stripping, and explicit
-timeouts. All these APIs are synchronous; asynchronous I/O is deferred until
-the language defines concurrency and cancellation semantics.
+redirects and responses, origin-aware credential stripping, streaming bodies
+with demand-driven backpressure, and explicit timeouts. `std.socket` provides
+IPv4 TCP client and listener primitives with bounded timeouts and payloads,
+tracked close lifecycles, and explicit `socket-error`/`timeout-error` failures.
+The 1.4 synchronous APIs keep their names, arguments, return shapes, limits, and
+blocking behavior. Every `std.fs` operation has an `<operation>_async` variant,
+`std.process` adds `run_async`, `std.http` adds `request_async` and the streaming
+API, `std.socket` includes `_async` connect/listen/accept/send/receive/close
+variants, and `std.time` adds `sleep_async` and `advance`. Async variants are
+eager `AsyncTask` wrappers that capture exceptions on the task rather than
+moving work to background threads; see
+[async functions and tasks](#async-functions-tasks-and-await) and the
+[standard-library reference](features/standard-library.md#asynchronous-standard-library-apis)
+for signatures, deterministic test paths, and 1.4 migration notes.
 CSV parsing/formatting, URL and query-string helpers, and SHA-256 text, byte,
 and file utilities are also available through `std.csv`, `std.url`, and
 `std.hash`. `std.regex` and `std.glob` cover pattern matching and path
@@ -808,7 +968,9 @@ files; `std.sqlite` provides parameter binding and transactions; `std.uuid` and
 `std.statistics` summarizes numeric data; `std.logging`, `std.terminal`,
 `std.env`, and `std.io` cover diagnostics, ANSI styling, environment access, and
 standard streams. `std.sys` reports and updates runtime limits. Resource-backed
-handles use the same deterministic cleanup protocol as files. The
+handles use the same deterministic cleanup protocol as files; streaming HTTP
+bodies and TCP streams/listeners register with the runtime and close
+idempotently. The
 [extended standard-library example](../examples/extended_standard_library.yl)
 exercises representative APIs from these modules.
 
@@ -831,11 +993,29 @@ source location, call stack, function depth, and a read-only shallow snapshot
 of visible variables. A callback can block to pause execution and select the
 next action through the debugger methods.
 
+Debugger events also expose async task snapshots through `DebugEvent.tasks`
+(a tuple of `DebugTask` values with task id, name, status, state, cancellation
+and await flags, and source location) and include them as a `tasks` array in
+the JSON event stream. `DebugEvent` provides `suspend_task`, `resume_task`, and
+`cancel_task` callbacks, backed by `Debugger.list_tasks(runtime)`,
+`Debugger.suspend_task(runtime, id_or_name)`,
+`Debugger.resume_task(runtime, id_or_name)`, and
+`Debugger.cancel_task(runtime, id_or_name)`. Tasks can be selected by numeric
+id (optionally prefixed with `#`) or by exact/case-insensitive name. Suspending
+a pending timer task prevents it from firing or satisfying depends until
+resumed; cancelling requests cancellation and drops pending timers.
+
 `YubaLANG debug [--break [file:]line]... <file.yl>` provides an interactive
 terminal frontend over the same hooks. It supports breakpoints, continue, step,
-next, finish, stack, variables, source listing, and quit, writing prompts to
-standard error so program output is unchanged. See the
-[debugger section](1.4-docs.md#debugger-hooks-and-interactive-frontend).
+next, finish, stack, variables, source listing, `tasks`, `suspend`, `resume`,
+`cancel`, and quit, writing prompts to standard error so program output is
+unchanged. Task commands accept an id or name and keep the frontend's local
+snapshot updated after each action. See the
+[debugger section](1.4-docs.md#debugger-hooks-and-interactive-frontend). The
+async task behavior is covered by
+`tests.test_debugger.DebuggerTests.test_events_list_tasks_and_expose_task_controls`
+and
+`tests.test_debugger_frontend.DebuggerFrontendTests.test_async_task_commands_list_suspend_resume_and_cancel`.
 
 ### Test runner
 
@@ -844,29 +1024,59 @@ standard output is compared in separate interpreter processes. The runner
 supports:
 
 ```text
-YubaLANG test [--filter PATTERN|-k PATTERN] [--json] [--coverage] [file-or-directory]
+YubaLANG test [--filter PATTERN|-k PATTERN] [--json|--tap] [--coverage]
+    [--jobs N] [--timeout SECONDS] [--junit PATH] [file-or-directory]
 ```
 
-The default directory is `tests/cases`. Text output includes unified diffs
-for mismatches. JSON output reports the path, filter, counts, test names,
-statuses, details, expected output, and actual output. With `--coverage`, each
-test also runs with the `YUBALANG_COVERAGE_FILE` side channel enabled, and the
-report adds executable-line hit counts, per-file percentages, and uncovered
-line numbers. Coverage is opt-in; without the flag the output and JSON report
-are unchanged. The interpreter writes the side channel named by
-`YUBALANG_COVERAGE_FILE` as
+The default directory is `tests/cases` and the default per-test timeout is 10
+seconds. `--timeout SECONDS` changes the positive timeout budget. Text output
+includes unified diffs for mismatches. JSON output reports the path, filter,
+counts, test names, statuses, details, expected output, and actual output.
+With `--coverage`, each test also runs with the `YUBALANG_COVERAGE_FILE` side
+channel enabled, and the report adds executable-line hit counts, per-file
+percentages, and uncovered line numbers. Coverage is opt-in; without the flag
+the output and JSON report are unchanged. The interpreter writes the side
+channel named by `YUBALANG_COVERAGE_FILE` as
 `{"version": 1, "files": {"<source>": {"<line>": <hits>}}}`, and the runner
 reports an overall percentage, per-file percentages, and uncovered lines. A
 line is executable when it contains a statement; blank lines, comments, and
 block terminators are excluded. JSON reports add a `coverage` object.
+
+Timeouts are async-aware. The runner passes the timeout to setup/teardown
+hooks and subprocess and in-language cases via `YUBALANG_TEST_TIMEOUT`; the
+interpreter installs it as a cooperative `Runtime` deadline (and selects the
+reference interpreter whenever a deadline is active) and each
+in-language test also receives a per-test budget with cleanup. A test that
+exceeds its budget is reported as `ERROR` with `timed out after ...` plus
+runtime async diagnostics (`tasks=... pending=... suspended=...
+unawaited_errors=... timers=... now=...`) and any partial standard output. In
+`finally`, in-language tests cancel pending tasks created by the test and close
+resources registered during it in reverse order; unawaited failed tasks turn a
+PASS into `FAIL` with `unhandled async task failure: ...`. Output tests and
+hooks run under a host grace of `max(0.5, min(2.0, timeout * 0.1))` seconds so
+the interpreter can self-diagnose before the host kills the process; host
+timeout details include captured partial output when available. Non-async
+tests keep their existing pass/fail output and expected-output comparison.
+
+Deterministic test paths:
+`tests.test_runner.TestRunnerTests.test_in_language_timeout_cancels_tasks_and_cleans_resources`,
+`test_in_language_unhandled_task_failure_is_reported`,
+`test_cli_in_language_timeout_reports_partial_output`,
+`test_cli_output_timeout_reports_partial_output_and_diagnostics`,
+`test_cli_setup_hook_timeout_reports_diagnostics`, and
+`test_subprocess_timeout_detail_includes_partial_output`.
 
 ### Formatter
 
 `YubaLANG fmt --write <file-or-directory>` formats `.yl` files; `--check`
 reports files that would change without modifying them. It normalizes block
 indentation to four spaces, preserves statement text and comments, and
-requires valid quoting and matched block structure. See the
-[formatter guide](tools/formatter.md).
+requires valid quoting and matched block structure. Async syntax, including
+`async func` and `async func private define` blocks, nested `if`/`loop`/
+`try`/`match` blocks, and `await` initializers, formats idempotently without
+altering program output. See the
+[formatter guide](tools/formatter.md) and
+`tests.test_formatter.FormatterTests.test_formats_async_functions_blocks_and_await_idempotently`.
 
 ### Bytecode engine and cache
 
@@ -915,7 +1125,12 @@ standard-library copies while preserving diagnostics and error locations.
 
 Start with `YubaLANG --lsp` (or `py -3 YubaLANG.py --lsp` in a checkout). The
 stdio LSP provides diagnostics, go-to-definition, hover, completion, signature
-help, references, rename, document/workspace symbols, and typo quick fixes.
+help, references, rename, document/workspace symbols, semantic tokens, folding
+ranges, inlay hints, call hierarchy, and typo quick fixes. Async syntax is
+stable across completion (including `await`), hover documentation for async
+commands and types, semantic tokens (including `await` and `private`), and
+folding for async functions and blocks; see
+`tests.test_lsp.LanguageServerTests.test_async_completion_hover_semantic_tokens_and_folding`.
 It supports full and ranged document changes, rejects stale versions, and
 clears state on close. The server indexes `.yl` files under initialized
 workspace folders on demand, caches them by modification time, and invalidates
@@ -964,18 +1179,26 @@ trusted libraries. See the [C ABI guide](features/c-abi.md).
   chaining, null-coalescing, and `*`/`**` unpacking. Static inference is
   conservative, and dynamic values may evade static diagnostics while remaining
   subject to runtime checks.
-- There is no project build command or record inheritance. The initial
-  asynchronous slice provides eager `async func`/`await` tasks only; a
-  scheduler, cancellation, channels, and async I/O remain deferred. An
+- There is no project build command or record inheritance. Milestone 4
+  provides deterministic single-threaded concurrency: eager `async func`
+  tasks, `spawn`, `await`, task groups, cancellation tokens, bounded and
+  unbounded channels, `select`, deadlines, timers and `VirtualClock`, and
+  asynchronous standard-library wrappers with streaming HTTP and TCP sockets.
+  There is no parallel thread pool or preemptive scheduling, and blocking
+  standard-library calls inside async functions are diagnosed with
+  `blocking-call-in-async`. An
   experimental hybrid bytecode VM is available behind the engine
   switch while the interpreter remains the reference and fallback; unsupported
   regions delegate to the interpreter. User-defined generics, record methods,
   code-running constructors, generators, and defer blocks remain implemented by
   the interpreter.
-- Resources registered with the runtime, including file iterators and the
-  resources behind standard-library handles, are closed deterministically in
-  reverse order. Use `close` for a file or iterator and the module's close
-  function for archive, SQLite, and logging handles; repeated close is a no-op.
+- Resources registered with the runtime, including file iterators, streaming
+  HTTP bodies, TCP streams and listeners, and the resources behind other
+  standard-library handles, are closed deterministically in reverse order. Use
+  `close` for a file or iterator and the module's close function for archive,
+  SQLite, logging, HTTP stream, and socket handles; repeated close is a no-op.
+  Task cancellation and timeout cleanup still unwind scopes, resources, and
+  `defer` actions.
 - Dictionaries preserve insertion order; sets do not promise iteration order.
   Sorted standard-library results are stable and locale-independent. Raw hash
   values and `id()` values are not stable across runs.
@@ -1001,10 +1224,12 @@ Language and runtime changes follow these rules:
 The 1.4 design remained interpreter-only. YubaLANG 1.5 adds an experimental
 hybrid bytecode engine and validation-first cache behind an engine switch while
 keeping the optimized interpreter as the reference implementation; benchmark
-gates and differential tests govern it. Concurrency and asynchronous execution
-begin with eager async functions and await expressions; scheduling,
-cancellation, error propagation, and shared-state rules remain under active
-design. Records gained field defaults and named
+gates and differential tests govern it. Milestone 4 delivers deterministic
+single-threaded concurrency and asynchronous I/O: eager async functions and
+await expressions, FIFO scheduling, timers and a virtual clock, cancellation,
+structured groups, channels, select, deadlines, streaming HTTP bodies with
+backpressure, TCP socket primitives, async standard-library variants, and
+async-aware debugger and test-runner support. Records gained field defaults and named
 construction, methods, and code-running constructors; inheritance remains
 outside 1.4.
 The current package workflow does not build generated code or native

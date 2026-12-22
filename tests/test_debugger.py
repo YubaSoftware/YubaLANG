@@ -94,6 +94,71 @@ class DebuggerTests(unittest.TestCase):
             [(1, 0), (4, 0), (2, 1)],
         )
 
+    def test_events_list_tasks_and_expose_task_controls(self):
+        from lang.async_runtime import VirtualClock
+
+        events: list[DebugEvent] = []
+        actions: list[dict] = []
+
+        def on_event(event: DebugEvent) -> None:
+            events.append(event)
+            if not actions:
+                first = event.tasks[0]
+                suspended = event.suspend_task(str(first.task_id))
+                resumed = event.resume_task(first.name)
+                cancelled = event.cancel_task(str(first.task_id))
+                actions.append({
+                    "suspend": suspended.as_dict(),
+                    "resume": resumed.as_dict(),
+                    "cancel": cancelled.as_dict(),
+                })
+
+        clock = VirtualClock()
+        debugger = Debugger(on_event)
+        debugger.add_breakpoint(4, "tasks.yl")
+        runtime = Runtime(debugger=debugger, clock=clock)
+        execute_lines(
+            [
+                "import std.time as time",
+                "func call time.sleep_async 2 -> first",
+                "func call time.sleep_async 2 -> second",
+                "define var marker: int = 1",
+                "set marker = marker + 1",
+            ],
+            runtime,
+            "tasks.yl",
+        )
+
+        self.assertEqual(len(events), 1)
+        event = events[0]
+        self.assertEqual(len(event.tasks), 2)
+        self.assertEqual(
+            [task.name for task in event.tasks],
+            ["std.time.sleep_async", "std.time.sleep_async"],
+        )
+        self.assertEqual([task.task_id for task in event.tasks], [1, 2])
+        self.assertTrue(all(task.status == "pending" for task in event.tasks))
+        self.assertEqual(event.tasks[0].source_name, "tasks.yl")
+        self.assertEqual(event.tasks[0].line_number, 2)
+        payload = event.as_dict()
+        self.assertEqual(payload["tasks"][0]["id"], 1)
+        self.assertEqual(payload["tasks"][0]["source"], "tasks.yl")
+        self.assertEqual(payload["tasks"][0]["state"], "pending")
+
+        self.assertEqual(actions[0]["suspend"]["status"], "suspended")
+        self.assertEqual(actions[0]["resume"]["status"], "pending")
+        self.assertEqual(actions[0]["cancel"]["status"], "cancelled")
+        first = runtime.require_var("first")["value"]
+        second = runtime.require_var("second")["value"]
+        self.assertTrue(first.cancelled)
+        self.assertEqual(runtime.async_scheduler.run_pending(), [second])
+        with self.assertRaises(Exception):
+            first.resolve()
+        self.assertIsNone(second.resolve())
+
+        with self.assertRaises(ValueError):
+            debugger.suspend_task(runtime, "missing-task")
+
     def test_breakpoint_validation_and_removal(self):
         debugger = Debugger(lambda _event: None)
         with self.assertRaises(ValueError):

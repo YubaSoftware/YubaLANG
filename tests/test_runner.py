@@ -2,6 +2,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import json
 from pathlib import Path
 
@@ -147,6 +148,134 @@ class TestRunnerTests(unittest.TestCase):
         self.assertIn("Results: 1 passed, 0 failed, 0 errored", result.stdout)
         self.assertIn("Coverage:", result.stdout)
         self.assertIn("branches.yl: 75.0%", result.stdout)
+
+    def test_in_language_timeout_cancels_tasks_and_cleans_resources(self):
+        from lang.in_language_tests import run_in_language_tests
+        from lang.runtime import Runtime
+
+        with tempfile.TemporaryDirectory() as directory:
+            source_path = Path(directory) / "data.txt"
+            source_path.write_text("resource", encoding="utf-8")
+            source = f"""
+import std.time as time
+test slow timeout
+    open {json.dumps(str(source_path))} "r" handle
+    func call time.sleep_async 5 -> timer
+    text output "before timeout"
+    wait 1
+endtest
+"""
+            runtime = Runtime()
+            with mock.patch(
+                "lang.in_language_tests.Runtime", return_value=runtime
+            ):
+                results = run_in_language_tests(
+                    source,
+                    "slow.yl",
+                    timeout=0.05,
+                )
+
+        self.assertEqual(len(results), 1)
+        result = results[0]
+        self.assertEqual(result.status, "ERROR")
+        self.assertIn("timed out after 0.05 seconds", result.detail)
+        self.assertIn("tasks=1", result.detail)
+        self.assertIn("pending=1", result.detail)
+        self.assertIn("partial output:", result.detail)
+        self.assertIn("before timeout", result.detail)
+        self.assertEqual(result.output, "before timeout\n")
+        self.assertEqual(runtime.open_files, [])
+        self.assertEqual(runtime.resources, [])
+        self.assertTrue(runtime.async_tasks[0].cancelled)
+
+    def test_in_language_unhandled_task_failure_is_reported(self):
+        from lang.in_language_tests import run_in_language_tests
+
+        source = """
+async func define fail -> int
+    return "bad"
+endfunc
+test leaves failure
+    func call fail -> task
+endtest
+"""
+        results = run_in_language_tests(source, "failure.yl")
+
+        self.assertEqual(results[0].status, "FAIL")
+        self.assertIn("unhandled async task failure", results[0].detail)
+
+    def test_cli_in_language_timeout_reports_partial_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            program = Path(directory) / "slow.yl"
+            program.write_text(
+                "test slow\n"
+                '    text output "before timeout"\n'
+                "    wait 5\n"
+                "endtest\n",
+                encoding="utf-8",
+            )
+            result = run_cli("test", "--timeout", "0.05", program)
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("ERROR: slow.yl::slow", result.stdout)
+        self.assertIn("timed out after 0.05 seconds", result.stdout)
+        self.assertIn("tasks=0", result.stdout)
+        self.assertIn("before timeout", result.stdout)
+
+    def test_cli_output_timeout_reports_partial_output_and_diagnostics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            program = Path(directory) / "slow-output.yl"
+            program.write_text(
+                'text output "started"\n'
+                "wait 5\n",
+                encoding="utf-8",
+            )
+            program.with_suffix(".expected.txt").write_text(
+                "started\n", encoding="utf-8"
+            )
+            result = run_cli("test", "--timeout", "0.05", program)
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("ERROR: slow-output.yl", result.stdout)
+        self.assertIn("started", result.stdout)
+        self.assertIn("Runtime timed out", result.stdout)
+        self.assertIn("tasks=0", result.stdout)
+
+    def test_cli_setup_hook_timeout_reports_diagnostics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            program = folder / "case.yl"
+            program.write_text('text output "body"\n', encoding="utf-8")
+            program.with_suffix(".expected.txt").write_text(
+                "body\n", encoding="utf-8"
+            )
+            (folder / "_setup.yl").write_text(
+                'text output "setup-started"\nwait 5\n',
+                encoding="utf-8",
+            )
+            result = run_cli("test", "--timeout", "0.05", program)
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("ERROR: case.yl", result.stdout)
+        self.assertIn("_setup.yl", result.stdout)
+        self.assertIn("setup-started", result.stdout)
+        self.assertIn("Runtime timed out", result.stdout)
+
+    def test_subprocess_timeout_detail_includes_partial_output(self):
+        from lang.test_runner import _timeout_detail
+
+        detail = _timeout_detail(
+            2.0,
+            "partial-out\n",
+            "partial-err\n",
+            prefix="case.yl: ",
+        )
+        self.assertTrue(detail.startswith("case.yl: timed out after 2 seconds"))
+        self.assertIn("partial output:", detail)
+        self.assertIn("partial-out", detail)
+        self.assertIn("partial-err", detail)
+        empty = _timeout_detail(2.0, None, None)
+        self.assertIn("no partial output or async diagnostics", empty)
 
     def test_json_coverage_is_additive(self):
         with tempfile.TemporaryDirectory() as directory:

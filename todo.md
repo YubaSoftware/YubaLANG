@@ -2,9 +2,9 @@
 
 Status: **in progress.** This checklist is the canonical record of YubaLANG 1.5
 work. Checked items are delivered and validated; unchecked items are planned or
-explicitly deferred. Milestones 0 through 3 are complete; Milestone 4 is in progress. Keep YubaLANG
-runtime responsibilities separate from YubaPKG package resolution and
-installation.
+explicitly deferred. Milestones 0 through 4 are complete; Milestone 5 is next.
+Keep YubaLANG runtime responsibilities separate from YubaPKG package resolution
+and installation.
 
 The narrative roadmap, sequencing, targets, and exit criteria are in
 [docs/roadmap/1.5.md](docs/roadmap/1.5.md). The completed 1.4 checklist is
@@ -204,23 +204,26 @@ Add structured concurrency with deterministic scheduling by default.
 
 ### Standard library
 
-- [ ] Add async variants for filesystem, process, HTTP, and socket operations.
-- [ ] Add streaming HTTP bodies with backpressure.
-- [ ] Add timers and a virtual clock for deterministic tests.
-- [ ] Add optional TCP/HTTP server helpers only if lifecycle, shutdown, limits,
-  and error behavior are fully specified.
+- [x] Add async variants for filesystem, process, HTTP, and socket operations.
+- [x] Add streaming HTTP bodies with backpressure.
+- [x] Add timers and a virtual clock for deterministic tests.
+- [x] Add optional TCP/HTTP server helpers only if lifecycle, shutdown, limits,
+  and error behavior are fully specified. `std.socket` provides explicit TCP
+  listener/accept helpers with tracked idempotent close, bounded timeouts and
+  payloads, and typed errors; no implicit HTTP server helper or background
+  accept loop is provided.
 
 ### Testing and tooling
 
-- [ ] Test scheduler order and fairness with the virtual clock and fixed task
+- [x] Test scheduler order and fairness with the virtual clock and fixed task
   order.
-- [ ] Test cancellation cleanup, nested groups, and partially completed work.
-- [ ] Test error aggregation for multiple simultaneous failures.
-- [ ] Add debugger support for task listing, suspension, and cancellation.
-- [ ] Add async-aware test-runner timeouts and diagnostics.
-- [ ] Keep formatter and LSP completion, hover, semantic tokens, and folding
+- [x] Test cancellation cleanup, nested groups, and partially completed work.
+- [x] Test error aggregation for multiple simultaneous failures.
+- [x] Add debugger support for task listing, suspension, and cancellation.
+- [x] Add async-aware test-runner timeouts and diagnostics.
+- [x] Keep formatter and LSP completion, hover, semantic tokens, and folding
   stable for async syntax.
-- [ ] Document every async API with a deterministic test path and a migration
+- [x] Document every async API with a deterministic test path and a migration
   note where behavior can surprise 1.4 code.
 
 **Exit criteria**

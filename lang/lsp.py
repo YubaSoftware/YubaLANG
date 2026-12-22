@@ -88,6 +88,10 @@ _HOVER: dict[str, str] = {
         "**`async func define <name> [parameters] ... endfunc`** defines an "
         "eager async function. Use `await` inside another async function."
     ),
+    "await": (
+        "**`await <task>`** resolves a task value or re-raises its error. It is "
+        "valid only inside an async function and is a cancellation point."
+    ),
     "spawn": "**`spawn <function> [arguments] -> <destination>`** creates a task.",
     "cancel": "**`cancel <task-or-token>`** requests cancellation.",
     "channel": "**`channel create bounded|unbounded ...`** creates a channel.",
@@ -1024,7 +1028,7 @@ _SEMANTIC_TOKEN_TYPES = [
 _KEYWORDS = _COMMANDS | {
     "and", "or", "not", "in", "as", "true", "false", "none",
     "endfunc", "endif", "endloop", "endtry", "endmatch", "endtest",
-    "await",
+    "await", "private",
     "else", "elseif", "finally", "test", "expect",
 }
 _TOKEN = re.compile(
@@ -1094,12 +1098,17 @@ def _folding_ranges(source: str) -> list[dict[str, Any]]:
             continue
         command = parts[0] if parts else ""
         is_function = (
-            len(parts) >= 2 and parts[1] == "define"
-            or len(parts) >= 3 and parts[1:3] == ["private", "define"]
+            len(parts) >= 3 and parts[0] == "func" and parts[1] == "define"
+            or len(parts) >= 4 and parts[0] == "func"
+            and parts[1:3] == ["private", "define"]
+            or len(parts) >= 4 and parts[0:3] == ["async", "func", "define"]
+            or len(parts) >= 5 and parts[0:4] == [
+                "async", "func", "private", "define"
+            ]
         )
         if command == "if" or command == "loop" or command == "try" or command == "match":
             stack.append((line_number, command))
-        elif command == "func" and is_function:
+        elif is_function:
             stack.append((line_number, "func"))
         elif command in ("endif", "endloop", "endtry", "endmatch", "endfunc"):
             if stack:
@@ -1811,7 +1820,12 @@ class LanguageServer:
                 candidates = set(_public_function_symbols(module[1]))
                 prefix = namespace_match.group(2) or ""
             else:
-                candidates = set(_COMMANDS) | set(TYPES) | set(_symbols(source))
+                candidates = (
+                    set(_COMMANDS)
+                    | set(TYPES)
+                    | set(_symbols(source))
+                    | {"await"}
+                )
                 for alias, (_, module_source) in modules.items():
                     candidates.update(
                         f"{alias}.{name}"
@@ -1832,7 +1846,7 @@ class LanguageServer:
                     continue
                 item: dict[str, Any] = {
                     "label": name,
-                    "kind": 14 if name in _COMMANDS else 6,
+                    "kind": 14 if name in _COMMANDS or name == "await" else 6,
                 }
                 if module is None and name in _SNIPPETS:
                     item["insertText"] = _SNIPPETS[name]

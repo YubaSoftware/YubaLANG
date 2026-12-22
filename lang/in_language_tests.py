@@ -94,12 +94,41 @@ def has_tests(source: str) -> bool:
     return bool(tests)
 
 
+def _cancel_pending_tasks(runtime: Runtime, start_index: int) -> None:
+    for task in runtime.async_tasks[start_index:]:
+        if task.pending and not task.cancelled:
+            try:
+                task.cancel()
+            except Exception:
+                pass
+
+
+def _cleanup_new_resources(
+    runtime: Runtime, previous_ids: set[int]
+) -> BaseException | None:
+    first_error: BaseException | None = None
+    resources = [
+        resource for resource in runtime.resources
+        if id(resource) not in previous_ids
+    ]
+    for resource in reversed(resources):
+        if not any(tracked is resource for tracked in runtime.resources):
+            continue
+        try:
+            runtime.close_resource(resource)
+        except BaseException as error:
+            if first_error is None:
+                first_error = error
+    return first_error
+
+
 def run_in_language_tests(
     source: str,
     source_name: str,
     filter_pattern: str | None = None,
     coverage: bool = False,
     debug_events: str | None = None,
+    timeout: float | None = None,
 ) -> list[InLanguageTestResult]:
     """Execute every test block in ``source`` and return structured results."""
     source = source.lstrip("\ufeff")
@@ -133,11 +162,23 @@ def run_in_language_tests(
     setup_error: str | None = None
     try:
         try:
+            if timeout is not None:
+                runtime.set_timeout(timeout)
             execute_lines(main, runtime, source_name)
         except SystemExit as error:
             setup_error = f"setup failed: {error}"
+        except TimeoutError as error:
+            if timeout is not None and str(error).startswith("Runtime timed out"):
+                setup_error = (
+                    f"setup timed out after {timeout:g} seconds; "
+                    f"{runtime.async_diagnostics()}"
+                )
+            else:
+                setup_error = f"setup failed: {error}"
         except Exception as error:  # setup failures become test errors
             setup_error = f"setup failed: {error}"
+        finally:
+            runtime.set_timeout(None)
 
         results: list[InLanguageTestResult] = []
         for test in selected:
@@ -151,9 +192,17 @@ def run_in_language_tests(
             output = io.StringIO()
             status = "PASS"
             detail = ""
+            timed_out = False
             runtime.in_test = True
             runtime.test_name = test.name
+            task_start = len(runtime.async_tasks)
+            previous_resource_ids = {
+                id(resource) for resource in runtime.resources
+            }
+            cleanup_error: BaseException | None = None
             try:
+                if timeout is not None:
+                    runtime.set_timeout(timeout)
                 with contextlib.redirect_stdout(output):
                     with runtime.scope():
                         execute_lines(
@@ -165,18 +214,53 @@ def run_in_language_tests(
             except SystemExit as error:
                 status = "ERROR"
                 detail = f"test aborted: {error}"
+            except TimeoutError as error:
+                if timeout is not None and str(error).startswith("Runtime timed out"):
+                    status = "ERROR"
+                    timed_out = True
+                    detail = (
+                        f"timed out after {timeout:g} seconds; "
+                        f"{runtime.async_diagnostics()}"
+                    )
+                else:
+                    status = "FAIL"
+                    detail = str(error)
             except Exception as error:  # user test failures are data
                 status = "FAIL"
                 detail = str(error)
             finally:
+                runtime.set_timeout(None)
                 runtime.in_test = False
                 runtime.test_name = None
+                _cancel_pending_tasks(runtime, task_start)
+                cleanup_error = _cleanup_new_resources(
+                    runtime, previous_resource_ids
+                )
+            if cleanup_error is not None and status == "PASS":
+                status = "ERROR"
+                detail = f"cleanup failed: {cleanup_error}"
+            if status == "PASS":
+                unhandled = next(
+                    (
+                        task for task in runtime.async_tasks[task_start:]
+                        if task.error is not None
+                        and not task.awaited
+                        and not task.cancelled
+                    ),
+                    None,
+                )
+                if unhandled is not None:
+                    status = "FAIL"
+                    detail = f"unhandled async task failure: {unhandled.error}"
+            partial_output = output.getvalue()
+            if timed_out and partial_output:
+                detail += "\npartial output:\n" + partial_output.rstrip()
             results.append(
                 InLanguageTestResult(
                     test.name,
                     status,
                     detail,
-                    output.getvalue(),
+                    partial_output,
                     test.line,
                 )
             )

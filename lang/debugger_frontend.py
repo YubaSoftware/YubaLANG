@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from typing import Callable
 
-from .debugger import DebugEvent, Debugger
+from .debugger import DebugEvent, DebugTask, Debugger
 
 
 class DebuggerExit(Exception):
@@ -26,6 +26,10 @@ _HELP = {
     "watches": "Show watch expressions and their values.",
     "eval expr": "Evaluate an expression in the stopped frame.",
     "exception [kind|off]": "Stop when an exception is raised.",
+    "tasks": "List async tasks with ids, names, states, and locations.",
+    "suspend <id|name>": "Suspend a pending or timed async task.",
+    "resume <id|name>": "Resume a suspended async task.",
+    "cancel <id|name>": "Request cancellation of an async task.",
     "list [line]": "Show source around the current or requested line.",
     "quit (q)": "End the debug session without running the rest of the program.",
     "help (h)": "Show this command list.",
@@ -48,10 +52,12 @@ class DebuggerFrontend:
     source_loader: Callable[[str], list[str] | None] | None = None
     event: DebugEvent | None = field(default=None, init=False)
     watches: list[str] = field(default_factory=list, init=False)
+    tasks: list[DebugTask] = field(default_factory=list, init=False)
 
     def on_stop(self, event: DebugEvent) -> None:
         """Handle one debugger stop and return after choosing the next action."""
         self.event = event
+        self.tasks = list(event.tasks)
         self.output_fn(
             f"Stopped at {event.source_name}:{event.line_number} "
             f"({event.reason}, depth {event.function_depth})"
@@ -109,6 +115,10 @@ class DebuggerFrontend:
             self._evaluate(argument)
         elif name in ("exception", "catch"):
             self._set_exception_breakpoint(argument)
+        elif name == "tasks":
+            self._show_tasks()
+        elif name in ("suspend", "resume", "cancel"):
+            self._change_task(name, argument)
         elif name in ("delete", "d"):
             self._remove_breakpoint(argument)
         elif name in ("breakpoints", "bl"):
@@ -255,6 +265,47 @@ class DebuggerFrontend:
             self.output_fn("Usage: eval expression")
             return
         self.output_fn(self._evaluate_value(expression))
+
+    def _show_tasks(self) -> None:
+        if self.event is None:
+            return
+        if not self.tasks:
+            self.output_fn("No async tasks.")
+            return
+        for task in self.tasks:
+            label = task.name or "<anonymous>"
+            location = (
+                f" at {task.source_name}:{task.line_number}"
+                if task.source_name else ""
+            )
+            self.output_fn(
+                f"  #{task.task_id} {label} [{task.status}]{location}"
+            )
+
+    def _change_task(self, action: str, argument: str) -> None:
+        if self.event is None:
+            return
+        target = argument.strip()
+        if not target:
+            self.output_fn(f"Usage: {action} <id|name>")
+            return
+        callback = getattr(self.event, f"{action}_task", None)
+        if callback is None:
+            self.output_fn("Task control is not available.")
+            return
+        try:
+            task = callback(target)
+        except ValueError as error:
+            self.output_fn(str(error))
+            return
+        self.tasks = [
+            task if existing.task_id == task.task_id else existing
+            for existing in self.tasks
+        ]
+        label = task.name or "<anonymous>"
+        self.output_fn(
+            f"Task #{task.task_id} {label} is now {task.status}."
+        )
 
     def _set_exception_breakpoint(self, argument: str) -> None:
         target = argument.strip()

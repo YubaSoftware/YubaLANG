@@ -47,9 +47,15 @@ run `py -3 YubaLANG.py run .`; for an interactive session, run
 `py -3 YubaLANG.py repl`.
 Profile one program with `py -3 YubaLANG.py profile <file.yl>`; add `--json`
 or `--output PATH` for machine-readable or file output.
-The milestone 4 async core supports async functions, `await`, `spawn`, task
-groups, cancellation, bounded channels, and `select`; remaining standard-library
-and tooling work is in progress.
+Milestone 4 deterministic concurrency and asynchronous I/O are complete:
+`async func`/`await`, `spawn`, task groups, cancellation, bounded/unbounded
+channels, `select`, deadlines, virtual-clock timers, async filesystem/process/
+HTTP/socket APIs, streaming HTTP bodies with backpressure, TCP socket helpers,
+async-aware debugger and test-runner diagnostics, and stable async formatter/LSP
+support. See the [standard library](docs/features/standard-library.md) and
+[master reference](docs/master-reference.md#async-functions-tasks-and-await) for
+APIs, ordering/fairness guarantees, deterministic test paths, and 1.4 migration
+notes.
 
 ## License
 

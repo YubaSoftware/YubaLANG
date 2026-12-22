@@ -119,6 +119,39 @@ class Milestone4AsyncTests(unittest.TestCase):
             "blocking-call-in-async",
         )
 
+    def test_checker_diagnoses_blocking_stdlib_calls_through_aliases(self) -> None:
+        diagnostics = check_types_detailed(
+            [
+                "import std.fs as files",
+                "import std.process as proc",
+                "import std.http",
+                "import std.socket as sock",
+                "import std.time as clock",
+                "async func define blocked",
+                '    func call files.read_text "data.txt" -> task',
+                '    func call files.write_text_async "data.txt" "ok" -> async_task',
+                '    func call proc.run command -> run_task',
+                '    func call std.http.request url -> fetch_task',
+                '    func call sock.listen "127.0.0.1" 0 -> listener',
+                '    func call clock.sleep 5 -> slept',
+                '    func call clock.sleep_async 5 -> timer',
+                "endfunc",
+                "func define synchronous",
+                '    func call files.read_text "data.txt" -> task',
+                "endfunc",
+            ]
+        )
+
+        blocking = [
+            item.line
+            for item in diagnostics
+            if item.code == "blocking-call-in-async"
+        ]
+        self.assertEqual(blocking, [6, 8, 9, 10, 11])
+        self.assertTrue(
+            all(item.severity == "warning" for item in diagnostics)
+        )
+
     def test_formatter_and_lsp_accept_async_syntax(self) -> None:
         source = (
             "async func define get_value -> int\n"

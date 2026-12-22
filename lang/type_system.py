@@ -152,6 +152,8 @@ def is_known_type(spec: TypeSpec, records: set[str]) -> bool:
         spec.name in {
             "int", "float", "string", "bool", "none", "list", "dict",
             "set", "tuple", "bytes", "bytearray", "iterator", "file",
+            "AsyncTask", "CancellationToken", "Channel", "Deadline",
+            "TaskGroup",
         }
         or spec.name in records
     )

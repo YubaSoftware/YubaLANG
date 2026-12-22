@@ -15,6 +15,30 @@ class DebugFrame:
 
 
 @dataclass(frozen=True)
+class DebugTask:
+    task_id: int
+    name: str
+    status: str
+    state: str
+    cancelled: bool
+    awaited: bool
+    source_name: str
+    line_number: int
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.task_id,
+            "name": self.name,
+            "status": self.status,
+            "state": self.state,
+            "cancelled": self.cancelled,
+            "awaited": self.awaited,
+            "source": self.source_name,
+            "line": self.line_number,
+        }
+
+
+@dataclass(frozen=True)
 class DebugEvent:
     reason: str
     source_name: str
@@ -25,6 +49,10 @@ class DebugEvent:
     evaluate: Callable[[str], Any] | None = None
     assign: Callable[[str, Any], None] | None = None
     exception_kind: str | None = None
+    tasks: tuple[DebugTask, ...] = ()
+    suspend_task: Callable[[str], DebugTask] | None = None
+    resume_task: Callable[[str], DebugTask] | None = None
+    cancel_task: Callable[[str], DebugTask] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -45,7 +73,21 @@ class DebugEvent:
                 for name, value in self.variables.items()
             },
             "exceptionKind": self.exception_kind,
+            "tasks": [task.as_dict() for task in self.tasks],
         }
+
+
+def _task_snapshot(task: Any) -> DebugTask:
+    return DebugTask(
+        task_id=task.task_id,
+        name=task.name,
+        status=task.status(),
+        state=task.state,
+        cancelled=bool(task.cancelled),
+        awaited=bool(task.awaited),
+        source_name=task.source_name,
+        line_number=task.line_number,
+    )
 
 
 def _json_value(value: Any) -> Any:
@@ -141,6 +183,56 @@ class Debugger:
                 self._exception_kinds = set()
             self._exception_kinds.add(kind.casefold())
 
+    def list_tasks(self, runtime: Runtime) -> tuple[DebugTask, ...]:
+        """Return snapshots of every task known to ``runtime``."""
+        return tuple(_task_snapshot(task) for task in runtime.async_tasks)
+
+    def _find_task(self, runtime: Runtime, identifier: str | int) -> Any:
+        text = str(identifier).strip()
+        if text.startswith("#"):
+            text = text[1:]
+        task: Any = None
+        if text.isdigit():
+            wanted = int(text)
+            for candidate in runtime.async_tasks:
+                if candidate.task_id == wanted:
+                    task = candidate
+                    break
+        else:
+            matches = [
+                candidate for candidate in runtime.async_tasks
+                if candidate.name == text
+            ]
+            if not matches:
+                folded = text.casefold()
+                matches = [
+                    candidate for candidate in runtime.async_tasks
+                    if candidate.name.casefold() == folded
+                ]
+            if matches:
+                task = matches[0]
+        if task is None:
+            raise ValueError(f"No async task matches '{identifier}'.")
+        return task
+
+    def suspend_task(self, runtime: Runtime, identifier: str | int) -> DebugTask:
+        """Suspend a task so pending timers and awaits will not advance it."""
+        task = self._find_task(runtime, identifier)
+        task.suspend()
+        return _task_snapshot(task)
+
+    def resume_task(self, runtime: Runtime, identifier: str | int) -> DebugTask:
+        """Clear a task's suspended flag."""
+        task = self._find_task(runtime, identifier)
+        task.resume()
+        return _task_snapshot(task)
+
+    def cancel_task(self, runtime: Runtime, identifier: str | int) -> DebugTask:
+        """Request cancellation of a task and return its new snapshot."""
+        task = self._find_task(runtime, identifier)
+        task.cancel()
+        return _task_snapshot(task)
+
     def clear_exception_breakpoints(self) -> None:
         self._exception_kinds = None
 
@@ -206,6 +298,15 @@ class Debugger:
         def assign(name: str, value: Any) -> None:
             runtime.assign_var(name, value)
 
+        def suspend_task(identifier: str) -> DebugTask:
+            return self.suspend_task(runtime, identifier)
+
+        def resume_task(identifier: str) -> DebugTask:
+            return self.resume_task(runtime, identifier)
+
+        def cancel_task(identifier: str) -> DebugTask:
+            return self.cancel_task(runtime, identifier)
+
         event = DebugEvent(
             reason=reason,
             source_name=source_name,
@@ -219,6 +320,10 @@ class Debugger:
             evaluate=evaluate,
             assign=assign,
             exception_kind=exception_kind,
+            tasks=self.list_tasks(runtime),
+            suspend_task=suspend_task,
+            resume_task=resume_task,
+            cancel_task=cancel_task,
         )
         if self._event_sink is not None:
             self._event_sink(event)

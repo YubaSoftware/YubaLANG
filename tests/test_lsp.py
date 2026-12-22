@@ -66,6 +66,84 @@ class LanguageServerTests(unittest.TestCase):
         self.assertIn("count", labels)
         self.assertIn("calculate", labels)
 
+    def test_async_completion_hover_semantic_tokens_and_folding(self):
+        server = LanguageServer()
+        uri = "file:///async.yl"
+        source = (
+            "async func define load task\n"
+            "    define var value: int = await task\n"
+            "    return value\n"
+            "endfunc\n"
+            "async func private define hidden\n"
+            "    return 1\n"
+            "endfunc\n"
+        )
+        server.documents[uri] = source
+
+        completion, _ = server.handle({
+            "jsonrpc": "2.0", "id": 1, "method": "textDocument/completion",
+            "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": 0, "character": 0},
+            },
+        })
+        labels = {item["label"] for item in completion["result"]["items"]}
+        for keyword in (
+            "async", "await", "spawn", "cancel", "channel", "task",
+            "deadline", "select", "timeout", "wait",
+        ):
+            self.assertIn(keyword, labels)
+
+        hover, _ = server.handle({
+            "jsonrpc": "2.0", "id": 2, "method": "textDocument/hover",
+            "params": {
+                "textDocument": {"uri": uri},
+                "position": {
+                    "line": 1,
+                    "character": source.splitlines()[1].index("await") + 1,
+                },
+            },
+        })
+        self.assertIn("resolves a task", hover["result"]["contents"]["value"])
+
+        semantic, _ = server.handle({
+            "jsonrpc": "2.0", "id": 3,
+            "method": "textDocument/semanticTokens/full",
+            "params": {"textDocument": {"uri": uri}},
+        })
+        data = semantic["result"]["data"]
+        self.assertTrue(data)
+        tokens = []
+        line = 0
+        start = 0
+        for index in range(0, len(data), 5):
+            delta_line, delta_start, length, token_type, _ = data[
+                index:index + 5
+            ]
+            line += delta_line
+            start = delta_start if delta_line else start + delta_start
+            tokens.append((line, start, length, token_type))
+        keyword_type = server.handle({
+            "jsonrpc": "2.0", "id": 4, "method": "initialize",
+        })[0]["result"]["capabilities"]["semanticTokensProvider"]["legend"][
+            "tokenTypes"
+        ].index("keyword")
+        self.assertIn((0, 0, 5, keyword_type), tokens)
+        self.assertIn((1, 28, 5, keyword_type), tokens)
+        self.assertTrue(
+            any(token[0] == 4 and token[1] == 0 and token[3] == keyword_type
+                for token in tokens)
+        )
+
+        folding, _ = server.handle({
+            "jsonrpc": "2.0", "id": 5, "method": "textDocument/foldingRange",
+            "params": {"textDocument": {"uri": uri}},
+        })
+        self.assertEqual(
+            [(item["startLine"], item["endLine"]) for item in folding["result"]],
+            [(0, 2), (4, 5)],
+        )
+
     def test_signature_help_for_user_function(self):
         server = LanguageServer()
         uri = "file:///signature.yl"
