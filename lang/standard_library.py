@@ -65,6 +65,8 @@ STANDARD_MODULES = frozenset(
         "std.os",
         "std.collections",
         "std.sys",
+        "std.c",
+        "c",
         "math",
         "random",
         "datetime",
@@ -1156,6 +1158,12 @@ def _system_functions(
     }
 
 
+def _c_functions() -> dict[str, Callable[..., Any]]:
+    from .std_c import c_functions
+
+    return c_functions()
+
+
 def standard_module_functions(
     name: str,
     clock: Callable[[], float],
@@ -1164,6 +1172,8 @@ def standard_module_functions(
     runtime: Any = None,
 ) -> dict[str, Callable[..., Any]]:
     canonical_name = {
+        "std.c": "std.c",
+        "c": "std.c",
         "math": "math",
         "random": "random",
         "datetime": "datetime",
@@ -1227,6 +1237,7 @@ def standard_module_functions(
         "std.statistics": statistics_functions,
         "std.collections": _collections_functions,
         "std.sys": lambda: _system_functions(program_args, runtime),
+        "std.c": _c_functions,
         "math": _math_functions,
         "random": lambda: _random_functions(random_source),
         "datetime": _datetime_functions,

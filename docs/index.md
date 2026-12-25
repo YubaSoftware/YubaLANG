@@ -7,7 +7,7 @@ specification; consult the [1.3 to 1.4 migration notes](releases/1.4-migration.m
 when updating code from 1.3. YubaLANG 1.4 is complete. The active 1.5 checklist
 is [todo.md](../todo.md), the 1.5 narrative plan is the
 [1.5 roadmap](roadmap/1.5.md), and the following releases are in the
-[1.6+ roadmap](roadmap/1.6.md). Milestones 1 through 5 are complete; see the
+[1.6+ roadmap](roadmap/1.6.md). Milestones 1 through 5b are complete; see the
 [1.5 interpreter-speed report](tools/performance.md#15-interpreter-speed-report),
 the [1.5 bytecode-engine report](tools/performance.md#15-bytecode-engine-report),
 the [profiling guide](tools/profiling.md), the
@@ -16,8 +16,11 @@ the [profiling guide](tools/profiling.md), the
 plus the [master reference](master-reference.md#async-functions-tasks-and-await)
 for deterministic concurrency, async I/O APIs, test paths, and 1.4 migration
 notes, and the [C ABI guide](features/c-abi.md) for FFI v2 descriptors,
-ownership, callbacks, error mapping, ABI validation, and migration from the
-1.4 narrow bridge.
+ownership, callbacks, variadic calls, `errno` mapping, `std.c` wrappers, ABI
+validation, and migration from the 1.4 narrow bridge. The
+[performance guide](tools/performance.md#native-acceleration) documents the
+optional native acceleration extension, its build and disable modes, and the
+accelerated hot paths.
 
 Supporting documents are grouped into `guides/`, `features/`, `projects/`,
 `tools/`, `setup/`, and `releases/`. The versioned language reference and
@@ -60,7 +63,7 @@ master reference remain at the top level.
 - [Building custom binaries](setup/building-custom-binaries.md): native
   PyInstaller builds for platforms and architectures outside the official
   release matrix, including Tier 1 and Tier 2 emulated architecture CI.
-- [Runtime performance](tools/performance.md): benchmarks, 1.5 interpreter-speed and bytecode-engine reports, and measurement details.
+- [Runtime performance](tools/performance.md): benchmarks, 1.5 interpreter-speed, bytecode-engine, and native-acceleration reports, and measurement details.
 - [Bytecode engine and cache](tools/bytecode.md): experimental VM, engine switch, instruction format, validation-first cache, and trust model.
 - [Profiling guide](tools/profiling.md): finding the next bottleneck with YubaLANG profile reports, the benchmark harness, and Python's built-in profiler.
 

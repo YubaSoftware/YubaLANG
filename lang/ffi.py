@@ -116,7 +116,7 @@ def _load_library(path: Path, runtime: Runtime) -> Any:
     key = str(path)
     if key not in runtime.native_libraries:
         try:
-            runtime.native_libraries[key] = ctypes.CDLL(key)
+            runtime.native_libraries[key] = ctypes.CDLL(key, use_errno=True)
         except OSError as error:
             raise ValueError(f"Cannot load C library '{path}': {error}") from error
     return runtime.native_libraries[key]
@@ -570,6 +570,13 @@ def _pointer_ctype(
     if isinstance(target, Struct):
         layout = _struct_layout(runtime, target.name)
         return ctypes.POINTER(layout.ctype), ctypes.POINTER(layout.ctype)
+    if isinstance(target, CString):
+        pointer_type = ctypes.POINTER(ctypes.c_char_p)
+        return pointer_type, pointer_type
+    if isinstance(target, Pointer):
+        inner_arg, _inner_cast = _pointer_ctype(target, runtime)
+        pointer_type = ctypes.POINTER(inner_arg)
+        return pointer_type, pointer_type
     if isinstance(target, FixedArray):
         element = target.element
         if isinstance(element, Scalar):
@@ -809,6 +816,75 @@ def _prepare_callback(
     return callback_type, callback
 
 
+def _variadic_scalar_value(descriptor: Scalar, value: Any) -> Any:
+    """Wrap a validated scalar for a C variadic call.
+
+    C applies default argument promotions to variadic arguments: ``f32``
+    becomes ``double``, ``bool`` and narrow integer types promote to ``int``.
+    Passing explicit ctypes instances also prevents ctypes from guessing a
+    narrower default (for example a Python int becoming 32-bit ``int``).
+    """
+    name = descriptor.name
+    if name == "f32":
+        return ctypes.c_double(float(value))
+    if name == "bool":
+        return ctypes.c_int(1 if value else 0)
+    if name in ("i8", "i16", "u8", "u16"):
+        return ctypes.c_int(int(value))
+    if name == "f64":
+        return ctypes.c_double(float(value))
+    return scalar_ctypes(name)(value)
+
+
+def _prepare_out_pointer(
+    descriptor: Out,
+    target: Pointer | Ownership,
+    value_token: str,
+    runtime: Runtime,
+    symbol: str,
+    post_actions: list[Callable[[], None]],
+) -> tuple[Any, Any]:
+    pointer_descriptor = target.target if isinstance(target, Ownership) else target
+    pointee = pointer_descriptor.target
+    expected_type = "pointer"
+    variable = _require_mutable_variable(
+        value_token,
+        runtime,
+        f"C {format_descriptor(descriptor)} argument",
+    )
+    if variable["type"] != expected_type:
+        raise TypeError(
+            f"C {format_descriptor(descriptor)} argument requires a "
+            f"YubaLANG pointer variable, not '{variable['type']}'."
+        )
+    inner_argtype, _cast = _pointer_ctype(pointer_descriptor, runtime)
+    slot = inner_argtype()
+    pointer = ctypes.pointer(slot)
+
+    def write_pointer(
+        variable_name: str = value_token,
+        slot_object: Any = slot,
+        inner_type: Any = inner_argtype,
+        pointee_name: str = format_descriptor(pointee),
+    ) -> None:
+        if inner_type is ctypes.c_void_p:
+            address = slot_object.value
+        else:
+            address = ctypes.cast(slot_object, ctypes.c_void_p).value
+        converted = (
+            FfiPointer(
+                address=int(address),
+                pointee=pointee_name,
+                origin=symbol,
+            )
+            if address else None
+        )
+        runtime.update_var(variable_name, "pointer", converted)
+
+    post_actions.append(write_pointer)
+    return ctypes.POINTER(inner_argtype), pointer
+
+
 def _prepare_argument(
     descriptor: Descriptor,
     value_token: str,
@@ -818,12 +894,18 @@ def _prepare_argument(
     keepalive: list[Any],
     callback_states: list[_CallbackState],
     owned_consumptions: list[FfiPointer],
+    variadic: bool = False,
 ) -> tuple[Any, Any]:
     if isinstance(descriptor, Scalar):
         value = resolve(value_token, runtime)
         checked = _check_scalar(
             descriptor.name, value, f"C {descriptor.name} argument"
         )
+        if variadic:
+            return (
+                scalar_ctypes(descriptor.name),
+                _variadic_scalar_value(descriptor, checked),
+            )
         return scalar_ctypes(descriptor.name), checked
     if isinstance(descriptor, CString):
         value = resolve(value_token, runtime)
@@ -844,6 +926,8 @@ def _prepare_argument(
                 "C cstring arguments require a YubaLANG string value."
             )
         keepalive.append(data)
+        if variadic:
+            return ctypes.c_char_p, ctypes.c_char_p(data)
         return ctypes.c_char_p, data
     if isinstance(descriptor, Struct):
         layout = _struct_layout(runtime, descriptor.name)
@@ -929,6 +1013,59 @@ def _prepare_argument(
             )
             post_actions.extend(actions)
             return argtype, array_object
+        if isinstance(target, CString):
+            variable = _require_mutable_variable(
+                value_token,
+                runtime,
+                f"C {format_descriptor(descriptor)} argument",
+            )
+            if variable["type"] != "string":
+                raise TypeError(
+                    f"C {format_descriptor(descriptor)} argument requires a "
+                    f"YubaLANG string variable, not '{variable['type']}'."
+                )
+            slot = ctypes.c_char_p()
+            pointer = ctypes.pointer(slot)
+
+            def write_cstring(
+                variable_name: str = value_token,
+                slot_object: Any = slot,
+            ) -> None:
+                raw = slot_object.value
+                if raw is None:
+                    raise ValueError(
+                        "C function wrote a null cstring into "
+                        f"out<cstring> variable '{variable_name}'."
+                    )
+                try:
+                    text = bytes(raw).decode("utf-8")
+                except UnicodeDecodeError as error:
+                    raise ValueError(
+                        "C function wrote invalid UTF-8 into out<cstring>: "
+                        f"{error}"
+                    ) from error
+                runtime.update_var(variable_name, "string", text)
+
+            post_actions.append(write_cstring)
+            return ctypes.POINTER(ctypes.c_char_p), pointer
+        if isinstance(target, Pointer):
+            return _prepare_out_pointer(
+                descriptor,
+                target,
+                value_token,
+                runtime,
+                symbol,
+                post_actions,
+            )
+        if isinstance(target, Ownership):
+            return _prepare_out_pointer(
+                descriptor,
+                target,
+                value_token,
+                runtime,
+                symbol,
+                post_actions,
+            )
         raise ValueError(
             f"Unsupported out<...> target "
             f"'{format_descriptor(target)}'."
@@ -1024,6 +1161,13 @@ def _prepare_argument(
             if descriptor.kind == "mut":
                 post_actions.extend(actions)
             return argtype_array, array_object
+        if isinstance(pointee, (Void, CString, Pointer)):
+            raise TypeError(
+                f"FFI argument type '{format_descriptor(descriptor)}' "
+                "requires a YubaLANG pointer handle returned by "
+                "owned<ptr<T>> or out<ptr<T>>; this pointee shape cannot be "
+                "materialized from YubaLANG storage."
+            )
         raise TypeError(
             f"FFI argument type '{format_descriptor(descriptor)}' without a "
             "pointer handle requires borrowed struct or array storage; use "
@@ -1080,10 +1224,12 @@ def _parse_call(parts: list[str], runtime: Runtime) -> dict[str, Any]:
     return {
         "return_descriptor": signature.return_descriptor,
         "arguments": list(signature.arguments),
+        "variadic_arguments": list(signature.variadic_arguments),
         "destination": destination,
         "destination_type": destination_type,
         "convention": signature.calling_convention,
         "error_mapping": signature.error_mapping,
+        "errno_mapping": signature.errno_mapping,
         "library_token": signature.library_token,
         "symbol": signature.symbol,
     }
@@ -1101,6 +1247,7 @@ def _execute_call(
     destination: str | None = parsed["destination"]
     destination_type: str | None = parsed["destination_type"]
     error_mapping = parsed["error_mapping"]
+    errno_mapping = parsed["errno_mapping"]
 
     post_actions: list[Callable[[], None]] = []
     keepalive: list[Any] = []
@@ -1121,6 +1268,19 @@ def _execute_call(
         )
         argtypes.append(argtype)
         argvalues.append(value)
+    for descriptor, value_token in parsed["variadic_arguments"]:
+        _argtype, value = _prepare_argument(
+            descriptor,
+            value_token,
+            runtime,
+            symbol,
+            post_actions,
+            keepalive,
+            callback_states,
+            owned_consumptions,
+            variadic=True,
+        )
+        argvalues.append(value)
 
     library_name = _require_library_name(parsed["library_token"], runtime)
     library_path = _library_path(library_name, source_name)
@@ -1139,11 +1299,16 @@ def _execute_call(
         pointer.moved = True
     call_error: BaseException | None = None
     result: Any = None
+    native_errno = 0
+    if errno_mapping is not None:
+        ctypes.set_errno(0)
     try:
         result = function(*argvalues)
     except (ctypes.ArgumentError, OSError, TypeError, ValueError) as error:
         call_error = error
     finally:
+        if errno_mapping is not None:
+            native_errno = ctypes.get_errno()
         for state in callback_states:
             with state.lock:
                 state.active = False
@@ -1171,6 +1336,20 @@ def _execute_call(
                 f"{comparison} {error_mapping.code}).",
                 "ffi-error",
                 value=int(result),
+            )
+    if errno_mapping is not None:
+        assert isinstance(errno_mapping, FfiErrorMapping)
+        comparison = errno_mapping.comparison
+        if _COMPARISONS[comparison](
+            native_errno, errno_mapping.code
+        ):
+            raise StdLibError(
+                errno_mapping.kind,
+                f"C function '{symbol}' failed with errno {native_errno} "
+                f"(mapped condition: errno {comparison} "
+                f"{errno_mapping.code}).",
+                "ffi-error",
+                value=native_errno,
             )
 
     for action in post_actions:
@@ -1257,6 +1436,14 @@ def _abi_argtype(descriptor: Descriptor, runtime: Runtime) -> Any:
                     f"'{format_descriptor(element)}'."
                 )
             return ctypes.POINTER(ctype)
+        if isinstance(target, CString):
+            return ctypes.POINTER(ctypes.c_char_p)
+        if isinstance(target, Pointer):
+            inner_argtype, _cast = _pointer_ctype(target, runtime)
+            return ctypes.POINTER(inner_argtype)
+        if isinstance(target, Ownership):
+            inner_argtype, _cast = _pointer_ctype(target.target, runtime)
+            return ctypes.POINTER(inner_argtype)
         raise ValueError(
             f"Unsupported out<...> target '{format_descriptor(target)}'."
         )
@@ -1361,6 +1548,7 @@ def _execute_abi(
         "argument_types": [
             format_descriptor(descriptor) for descriptor in arguments
         ],
+        "variadic": signature.variadic,
         "struct_layouts": {
             name: _struct_layout_info(layout)
             for name, layout in sorted(layouts.items())

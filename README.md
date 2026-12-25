@@ -56,13 +56,19 @@ support. See the [standard library](docs/features/standard-library.md) and
 [master reference](docs/master-reference.md#async-functions-tasks-and-await) for
 APIs, ordering/fairness guarantees, deterministic test paths, and 1.4 migration
 notes.
-Milestone 5 FFI v2 is complete: explicit scalar, `cstring`, pointer ownership,
-fixed-array, struct, out-parameter, and callback descriptors; no hidden copies;
-error-code mapping; calling-convention checks; `ffi abi` validation; actionable
-unsupported-signature diagnostics; and a documented manual safe-wrapper pattern.
+Milestones 5 and 5b (broad C ABI and native hot paths) are complete: FFI v2 adds
+explicit scalar, `cstring`, pointer ownership, fixed-array, struct,
+out-parameter, callback, pointer-to-pointer, and variadic descriptors; `errno`
+and error-code mapping; calling-convention checks; `ffi abi` validation;
+actionable unsupported-signature diagnostics; and a documented manual
+safe-wrapper pattern. The typed `std.c` module (alias `c`) wraps common libc
+and math calls, and an optional CPython native extension accelerates hot
+interpreter paths while falling back to the authoritative Python interpreter.
 See the [C ABI guide](docs/features/c-abi.md) for ownership, callback
 lifetime/thread/async rules, platform differences, crash risk, non-C extension
-recommendation, and migration from the 1.4 narrow bridge.
+recommendation, and migration from the 1.4 narrow bridge, and the
+[performance guide](docs/tools/performance.md#native-acceleration) for native
+acceleration modes, builds, and measured results.
 
 ## License
 

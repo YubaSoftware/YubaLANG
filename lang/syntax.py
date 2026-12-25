@@ -4,6 +4,11 @@ from dataclasses import dataclass
 import shlex
 import sys
 
+from .native import get_backend as _get_native_backend
+
+
+_NATIVE = _get_native_backend()
+
 
 @dataclass(frozen=True)
 class SourceLocation:
@@ -19,6 +24,10 @@ class CommandNode:
 
 
 def tokenize_line(line: str) -> tuple[str, ...]:
+    if _NATIVE is not None:
+        native_tokens = _NATIVE.tokenize_line(line)
+        if native_tokens is not None:
+            return native_tokens
     try:
         tokens = shlex.split(line, posix=False, comments=True)
     except ValueError as error:

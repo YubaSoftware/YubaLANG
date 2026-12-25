@@ -1,6 +1,7 @@
 import contextlib
 import ctypes
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -153,25 +154,51 @@ class CAbiTests(unittest.TestCase):
             self.assertIn("was not found", output.getvalue())
 
     def test_loads_and_calls_compiled_c_function_when_compiler_is_available(self):
-        compiler = shutil.which("cl" if os.name == "nt" else "cc")
+        if os.name == "nt":
+            candidates = [
+                shutil.which("clang"),
+                r"C:\Program Files\LLVM\bin\clang.exe",
+                r"C:\Program Files (x86)\LLVM\bin\clang.exe",
+                shutil.which("cl"),
+            ]
+        else:
+            candidates = [
+                shutil.which("clang"),
+                shutil.which("cc"),
+                shutil.which("gcc"),
+            ]
+        compiler = next(
+            (path for path in candidates if path and Path(path).is_file()), None
+        )
         if compiler is None:
             self.skipTest("No native C compiler is available.")
 
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             folder = Path(directory)
             source = Path(__file__).parent.parent / "examples" / "ffi_add.c"
-            if os.name == "nt":
+            compiler_name = Path(compiler).name.lower()
+            uses_msvc = (
+                os.name == "nt"
+                and not compiler_name.startswith("clang")
+                and compiler_name.startswith("cl")
+            )
+            if uses_msvc:
                 library_path = folder / "native_add.dll"
                 command = [
                     compiler, "/nologo", "/LD", str(source),
-                    f"/link", f"/OUT:{library_path}",
+                    "/link", f"/OUT:{library_path}",
                 ]
             else:
-                extension = ".dylib" if sys.platform == "darwin" else ".so"
+                if os.name == "nt":
+                    extension = ".dll"
+                elif sys.platform == "darwin":
+                    extension = ".dylib"
+                else:
+                    extension = ".so"
                 library_path = folder / f"libnative_add{extension}"
-                command = [
-                    compiler, "-shared", "-fPIC", str(source), "-o", str(library_path),
-                ]
+                command = [compiler, "-shared", str(source), "-o", str(library_path)]
+                if os.name != "nt" and sys.platform != "darwin":
+                    command.insert(1, "-fPIC")
             subprocess.run(command, cwd=folder, check=True, capture_output=True, text=True)
 
             runtime = Runtime()
@@ -179,11 +206,19 @@ class CAbiTests(unittest.TestCase):
                 [
                     "define var result: int = 0",
                     f'ffi call "{library_path.name}" yubalang_add_i32 i32 i32 19 i32 23 -> result',
+                    "define var accumulated: int = 40",
+                    f'ffi call "{library_path.name}" yubalang_accumulate_i32 void '
+                    "mut<ptr<i32>> accumulated i32 2",
+                    "define var total: int = 0",
+                    f'ffi call "{library_path.name}" yubalang_sum_i32 i32 i32 3 '
+                    "varargs i32 10 i32 20 i32 12 -> total",
                 ],
                 runtime,
                 str(folder / "program.yl"),
             )
             self.assertEqual(runtime.require_var("result")["value"], 42)
+            self.assertEqual(runtime.require_var("accumulated")["value"], 42)
+            self.assertEqual(runtime.require_var("total")["value"], 42)
 
 
 class FfiV2Tests(unittest.TestCase):
@@ -1288,14 +1323,6 @@ class FfiV2Tests(unittest.TestCase):
                 "must declare ownership explicitly",
             ),
             (
-                "i32 borrow<ptr<ptr<i32>>> value -> result",
-                "Nested pointers",
-            ),
-            (
-                "i32 borrow<ptr<cstring>> value -> result",
-                "Pointers to cstring",
-            ),
-            (
                 "i32 array<array<i32,2>,2> value -> result",
                 "Nested fixed arrays",
             ),
@@ -1306,10 +1333,6 @@ class FfiV2Tests(unittest.TestCase):
             (
                 "i32 callback<i32(ptr<i32>)> value -> result",
                 "Callback parameter type 'ptr<i32>'",
-            ),
-            (
-                "i32 out<cstring> value -> result",
-                "out<cstring> is not supported",
             ),
             (
                 "ptr<i32> -> result",
@@ -1355,6 +1378,330 @@ class FfiV2Tests(unittest.TestCase):
                 self.assertIn(expected, output)
                 function.assert_not_called()
 
+    def test_out_cstring_and_pointer_handles_write_back(self):
+        """out<cstring> and out<ptr<...>> materialize and update handles."""
+        runtime = Runtime()
+        text_buffer = ctypes.create_string_buffer(b"from C")
+        int_value = ctypes.c_int32(41)
+        string_slot = ctypes.c_char_p(ctypes.addressof(text_buffer))
+        string_slot_address = ctypes.addressof(string_slot)
+
+        def fill_text(pointer):
+            self.assertIs(pointer._type_, ctypes.c_char_p)
+            ctypes.cast(
+                pointer, ctypes.POINTER(ctypes.c_void_p)
+            )[0] = ctypes.addressof(text_buffer)
+
+        def fill_int_pointer(pointer):
+            self.assertIs(pointer._type_, ctypes.POINTER(ctypes.c_int32))
+            pointer[0] = ctypes.cast(
+                ctypes.addressof(int_value),
+                ctypes.POINTER(ctypes.c_int32),
+            )
+
+        def fill_nested_pointer(pointer):
+            pointer[0] = ctypes.cast(
+                string_slot_address,
+                ctypes.POINTER(ctypes.POINTER(ctypes.c_int32)),
+            )
+
+        def fill_string_pointer(pointer):
+            ctypes.cast(
+                pointer, ctypes.POINTER(ctypes.c_void_p)
+            )[0] = string_slot_address
+
+        def read_int(pointer):
+            original = pointer.contents.value
+            pointer.contents.value = 99
+            return original
+
+        def read_pointer_text(pointer):
+            return pointer[0] == b"from C"
+
+        library = mock.Mock()
+        library.fill_text = mock.Mock(side_effect=fill_text)
+        library.fill_int_pointer = mock.Mock(side_effect=fill_int_pointer)
+        library.fill_nested_pointer = mock.Mock(side_effect=fill_nested_pointer)
+        library.fill_string_pointer = mock.Mock(side_effect=fill_string_pointer)
+        library.read_int = mock.Mock(side_effect=read_int)
+        library.read_pointer_text = mock.Mock(side_effect=read_pointer_text)
+
+        self.execute(
+            [
+                'define var text: string = ""',
+                "define var handle: pointer = none",
+                "define var nested: pointer = none",
+                "define var text_handle: pointer = none",
+                "define var observed: int = 0",
+                "define var matched: bool = false",
+                f'ffi call "{self.library_name}" fill_text void '
+                "out<cstring> text",
+                f'ffi call "{self.library_name}" fill_int_pointer void '
+                "out<ptr<i32>> handle",
+                f'ffi call "{self.library_name}" fill_nested_pointer void '
+                "out<ptr<ptr<i32>>> nested",
+                f'ffi call "{self.library_name}" fill_string_pointer void '
+                "out<ptr<cstring>> text_handle",
+                f'ffi call "{self.library_name}" read_int i32 '
+                "borrow<ptr<i32>> handle -> observed",
+                f'ffi call "{self.library_name}" read_int i32 '
+                "mut<ptr<i32>> handle -> observed",
+                f'ffi call "{self.library_name}" read_pointer_text bool '
+                "borrow<ptr<cstring>> text_handle -> matched",
+            ],
+            library,
+            runtime,
+        )
+        self.assertEqual(runtime.require_var("text")["value"], "from C")
+        handle = runtime.require_var("handle")["value"]
+        self.assertEqual(handle.address, ctypes.addressof(int_value))
+        self.assertEqual(handle.pointee, "i32")
+        self.assertEqual(handle.origin, "fill_int_pointer")
+        nested = runtime.require_var("nested")["value"]
+        self.assertEqual(nested.address, string_slot_address)
+        self.assertEqual(nested.pointee, "ptr<i32>")
+        text_handle = runtime.require_var("text_handle")["value"]
+        self.assertEqual(text_handle.address, string_slot_address)
+        self.assertEqual(text_handle.pointee, "cstring")
+        self.assertEqual(int_value.value, 99)
+        self.assertEqual(runtime.require_var("observed")["value"], 99)
+        self.assertIs(runtime.require_var("matched")["value"], True)
+
+        library.fill_text.reset_mock()
+        _, output = self.execute_error(
+            [
+                "define var text: string = \"\"",
+                f'ffi call "{self.library_name}" fill_text void '
+                "out<cstring> text",
+            ],
+            mock.Mock(fill_text=mock.Mock(side_effect=lambda pointer: None)),
+        )
+        self.assertIn("null cstring", output)
+
+    def test_variadic_calls_promote_types_and_validate_descriptors(self):
+        function = mock.Mock(return_value=9)
+        library = mock.Mock()
+        library.format_value = function
+        runtime = self.execute(
+            [
+                'define var result: int = 0',
+                "define var enabled: bool = true",
+                f'ffi call "{self.library_name}" format_value i32 '
+                'cstring "%s %d %.1f %d" '
+                'varargs cstring "hi" i32 7 f32 1.5 bool enabled '
+                "-> result",
+            ],
+            library,
+        )
+        self.assertEqual(function.argtypes, [ctypes.c_char_p])
+        self.assertIs(function.restype, ctypes.c_int32)
+        self.assertEqual(runtime.require_var("result")["value"], 9)
+        arguments = function.call_args.args
+        self.assertEqual(arguments[0], b"%s %d %.1f %d")
+        self.assertIsInstance(arguments[1], ctypes.c_char_p)
+        self.assertEqual(arguments[1].value, b"hi")
+        self.assertEqual(arguments[2].value, 7)
+        self.assertIsInstance(arguments[3], ctypes.c_double)
+        self.assertAlmostEqual(arguments[3].value, 1.5)
+        self.assertIsInstance(arguments[4], ctypes.c_int)
+        self.assertEqual(arguments[4].value, 1)
+
+        cases = [
+            (
+                "i32 varargs ptr<i32> value -> result",
+                "must declare ownership explicitly",
+            ),
+            (
+                "i32 varargs struct<Point> value -> result",
+                "cannot pass 'struct<Point>' by value",
+            ),
+            (
+                "i32 varargs out<i32> value -> result",
+                "Variadic C argument type 'out<i32>' is not supported",
+            ),
+            (
+                "i32 varargs void value -> result",
+                "Variadic C argument type 'void' is not supported",
+            ),
+            (
+                "i32 varargs callback<i32(i32)> value -> result",
+                "Variadic C argument type 'callback<i32(i32)>' is not supported",
+            ),
+            (
+                "i32 varargs -> result",
+                "requires at least one",
+            ),
+            (
+                "i32 varargs i32 -> result",
+                "requires a value",
+            ),
+        ]
+        for suffix, expected in cases:
+            line = f'ffi call "{self.library_name}" fn {suffix}'
+            with self.subTest(signature=suffix):
+                diagnostics = check_types_detailed([
+                    "record define Point x:int y:int",
+                    "define var result: int = 0",
+                    "define var value: int = 1",
+                    line,
+                ])
+                self.assertTrue(
+                    any(expected in item.message for item in diagnostics),
+                    diagnostics,
+                )
+                function.reset_mock()
+                _, output = self.execute_error(
+                    [
+                        "define var result: int = 0",
+                        "define var value: int = 1",
+                        line,
+                    ],
+                    library,
+                )
+                self.assertIn(expected, output)
+                function.assert_not_called()
+
+    def test_errno_mapping_reports_native_failures_and_clears_stale_errno(self):
+        ctypes.set_errno(0)
+        self.addCleanup(ctypes.set_errno, 0)
+        observed = []
+        function = mock.Mock(side_effect=lambda *args: (
+            observed.append(ctypes.get_errno()),
+            ctypes.set_errno(5),
+            7,
+        )[-1])
+        library = mock.Mock()
+        library.operate = function
+        runtime = self.execute(
+            [
+                "define var result: int = 0",
+                'define var caught_code: string = ""',
+                'define var caught_kind: string = ""',
+                "define var caught_value: int = 0",
+                'define var caught_message: string = ""',
+                "try",
+                f'    ffi call "{self.library_name}" operate i32 '
+                "error errno io != 0 -> result",
+                "catch io as err",
+                '    getattr err "code" caught_code',
+                '    getattr err "kind" caught_kind',
+                '    getattr err "value" caught_value',
+                '    getattr err "message" caught_message',
+                "endtry",
+            ],
+            library,
+        )
+        self.assertEqual(runtime.require_var("result")["value"], 0)
+        self.assertEqual(runtime.require_var("caught_code")["value"], "ffi-error")
+        self.assertEqual(runtime.require_var("caught_kind")["value"], "io")
+        self.assertEqual(runtime.require_var("caught_value")["value"], 5)
+        self.assertIn("errno 5", runtime.require_var("caught_message")["value"])
+        self.assertEqual(observed, [0])
+
+        ctypes.set_errno(9)
+        success = mock.Mock(
+            side_effect=lambda *args: (observed.append(ctypes.get_errno()), 3)[-1]
+        )
+        success_library = mock.Mock()
+        success_library.operate = success
+        runtime = self.execute(
+            [
+                "define var result: int = 0",
+                f'ffi call "{self.library_name}" operate i32 '
+                "error errno io != 0 -> result",
+            ],
+            success_library,
+        )
+        self.assertEqual(runtime.require_var("result")["value"], 3)
+        self.assertEqual(observed[-1], 0)
+
+        void_function = mock.Mock(side_effect=lambda *args: ctypes.set_errno(12))
+        void_library = mock.Mock(operate=void_function)
+        _, output = self.execute_error(
+            [
+                f'ffi call "{self.library_name}" operate void '
+                "error errno ffi != 0",
+            ],
+            void_library,
+        )
+        self.assertIn("errno 12", output)
+
+        self.assertEqual(
+            check_types_detailed([
+                "define var result: int = 0",
+                'ffi call "native.so" fn i32 error errno ffi != 0 -> result',
+            ]),
+            [],
+        )
+        bad_cases = [
+            (
+                'ffi call "native.so" fn i32 error errno -> result',
+                "uses 'error errno <kind> <comparison> <code>'",
+            ),
+            (
+                'ffi call "native.so" fn i32 error errno any != 0 -> result',
+                "Unknown FFI error kind 'any'",
+            ),
+            (
+                'ffi call "native.so" fn i32 error errno ffi ~= 0 -> result',
+                "Unsupported FFI error comparison",
+            ),
+            (
+                'ffi call "native.so" fn i32 error errno ffi != zero -> result',
+                "must be an integer literal",
+            ),
+            (
+                'ffi abi "native.so" fn i32 error errno ffi != 0 -> info',
+                "does not accept error mappings",
+            ),
+        ]
+        for source, expected in bad_cases:
+            with self.subTest(source=source):
+                diagnostics = check_types_detailed([source])
+                self.assertTrue(
+                    any(expected in item.message for item in diagnostics),
+                    diagnostics,
+                )
+
+    def test_real_libc_variadic_and_errno_when_available(self):
+        library_path = None
+        if os.name == "nt":
+            candidate = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "msvcrt.dll"
+            if candidate.is_file():
+                library_path = candidate
+        else:
+            import ctypes.util as ctypes_util
+            name = ctypes_util.find_library("c")
+            if name:
+                try:
+                    ctypes.CDLL(name)
+                except OSError:
+                    name = None
+                if name:
+                    library_path = Path(name)
+        if library_path is None:
+            self.skipTest("No host C runtime path is available for real libc calls.")
+        probe = ctypes.CDLL(str(library_path), use_errno=True)
+        if not hasattr(probe, "sprintf"):
+            self.skipTest("Host C runtime does not export sprintf.")
+        runtime = Runtime()
+        source_name = str(self.folder / "real_libc.yl")
+        buffer_source = "[" + ", ".join("0" for _ in range(64)) + "]"
+        execute_lines(
+            [
+                f"define var buffer: list = {buffer_source}",
+                "define var written: int = 0",
+                f'ffi call {json.dumps(str(library_path))} sprintf i32 '
+                'array<u8,64> buffer cstring "%s-%d-%.1f" '
+                'varargs cstring "hi" i32 7 f32 1.5 -> written',
+            ],
+            runtime,
+            source_name,
+        )
+        buffer = runtime.require_var("buffer")["value"]
+        self.assertEqual(bytes(buffer[:8]), b"hi-7-1.5")
+        self.assertGreater(runtime.require_var("written")["value"], 0)
+
     def test_static_checker_and_lsp_support_ffi_v2(self):
         valid = [
             "record define Inner value:int enabled:bool",
@@ -1385,6 +1732,21 @@ class FfiV2Tests(unittest.TestCase):
             'ffi call "native.so" fail i32 error ffi != 0 -> result',
             'ffi call "native.so" callback_kind i32 '
             "callback<i32(i32)> handler i32 1 -> result",
+            "define var text_output: string = \"\"",
+            'define var nested_pointer: pointer = none',
+            'define var pointer_text: pointer = none',
+            'ffi call "native.so" fill_text void out<cstring> text_output',
+            'ffi call "native.so" fill_pointer void out<ptr<i32>> nested_pointer',
+            'ffi call "native.so" fill_owned_pointer void '
+            "out<owned<ptr<i32>>> pointer_result",
+            'ffi call "native.so" fill_pointer_text void '
+            "out<ptr<cstring>> pointer_text",
+            'ffi call "native.so" pointer_loop i32 borrow<ptr<ptr<i32>>> '
+            "nested_pointer -> result",
+            'ffi call "native.so" variadic_value i32 cstring "fmt" '
+            "varargs i32 1 f32 2.5 cstring text_output -> result",
+            'ffi abi "native.so" variadic_value i32 cstring varargs -> info',
+            'ffi call "native.so" errno_value i32 error errno ffi != 0 -> result',
         ]
         self.assertEqual(check_types_detailed(valid), [])
 
@@ -1410,6 +1772,24 @@ class FfiV2Tests(unittest.TestCase):
             ),
             lsp_diagnostics,
         )
+
+        mismatches = check_types_detailed(
+            [
+                "define var count: int = 0",
+                'define var label: string = ""',
+                'define var handle: pointer = none',
+                'ffi call "native.so" fill void out<i64> label',
+                'ffi call "native.so" text void out<cstring> count',
+                'ffi call "native.so" nested i32 borrow<ptr<ptr<i32>>> label '
+                "-> count",
+                'ffi call "native.so" raw i32 varargs ptr<i32> handle -> count',
+            ]
+        )
+        messages = "\n".join(item.message for item in mismatches)
+        self.assertIn("requires a YubaLANG int variable", messages)
+        self.assertIn("requires a YubaLANG string variable", messages)
+        self.assertIn("pointer handle", messages)
+        self.assertIn("must declare ownership explicitly", messages)
 
 
 if __name__ == "__main__":

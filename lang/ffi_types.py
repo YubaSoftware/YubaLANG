@@ -121,7 +121,7 @@ class DescriptorSyntaxError(ValueError):
 def _supported_summary() -> str:
     return (
         "Use a scalar (i8, i16, i32, i64, u8, u16, u32, u64, f32, f64, "
-        "bool, size_t, isize, usize), void, cstring, "
+        "bool, size_t, isize, usize), void, cstring, ptr<T>, "
         "borrow<ptr<T>>, mut<ptr<T>>, owned<ptr<T>>, out<T>, array<T,N>, "
         "struct<RecordName>, or callback<ret(arg,...)>."
     )
@@ -329,25 +329,57 @@ def validate_pointer_target(target: Descriptor) -> None:
     if isinstance(target, (Scalar, Struct, FixedArray, Void)):
         return
     if isinstance(target, CString):
-        raise ValueError(
-            "Pointers to cstring (char**) are not supported in FFI v2. Use "
-            "cstring for a borrowed UTF-8 string or owned<ptr<void>> for an "
-            "opaque handle."
-        )
+        # ``ptr<cstring>`` is the C ``char **`` shape.  It is only usable
+        # through pointer handles or output parameters because YubaLANG does
+        # not expose raw addresses.
+        return
     if isinstance(target, Pointer):
-        raise ValueError(
-            "Nested pointers (pointer-to-pointer) are not supported in FFI "
-            "v2. Return an owned<ptr<T>> handle or use out<T> for an output "
-            "parameter."
-        )
+        validate_pointer_target(target.target)
+        return
     if isinstance(target, (Out, Ownership, Callback)):
         raise ValueError(
             f"Pointer target '{format_descriptor(target)}' is not supported. "
-            "Pointers may target scalars, struct<RecordName>, array<T,N>, or "
-            "void."
+            "Pointers may target scalars, cstring, struct<RecordName>, "
+            "array<T,N>, void, or another ptr<T>."
         )
     raise ValueError(
         f"Unsupported pointer target '{format_descriptor(target)}'."
+    )
+
+
+def validate_variadic_descriptor(descriptor: Descriptor) -> None:
+    """Validate a per-call variadic argument descriptor."""
+    if isinstance(descriptor, (Scalar, CString)):
+        return
+    if isinstance(descriptor, Ownership):
+        if not isinstance(descriptor.target, Pointer):
+            raise ValueError(
+                f"Ownership annotation '{format_descriptor(descriptor)}' "
+                "requires a pointer target."
+            )
+        validate_pointer_target(descriptor.target.target)
+        return
+    if isinstance(descriptor, Pointer):
+        raise ValueError(
+            f"Raw pointer variadic argument type "
+            f"'{format_descriptor(descriptor)}' must declare ownership "
+            "explicitly. Use borrow<ptr<T>>, mut<ptr<T>>, or owned<ptr<T>>."
+        )
+    if isinstance(descriptor, Struct):
+        raise ValueError(
+            f"C variadic arguments cannot pass '{format_descriptor(descriptor)}' "
+            "by value portably; pass a borrow<ptr<...>> pointer or use a "
+            "fixed argument before 'varargs'."
+        )
+    if isinstance(descriptor, (FixedArray, Out, Callback, Void)):
+        raise ValueError(
+            f"Variadic C argument type '{format_descriptor(descriptor)}' is "
+            "not supported. Variadic arguments may be scalars, bool, size_t, "
+            "cstring, or ownership-annotated pointers."
+        )
+    raise ValueError(
+        f"Unsupported variadic C argument type "
+        f"'{format_descriptor(descriptor)}'."
     )
 
 
@@ -397,22 +429,25 @@ def validate_argument_descriptor(descriptor: Descriptor) -> None:
                 )
             return
         if isinstance(target, CString):
-            raise ValueError(
-                "out<cstring> is not supported in FFI v2 because ownership "
-                "of the returned character buffer is ambiguous. Return "
-                "owned<ptr<void>> or use cstring for a borrowed read-only "
-                "string."
-            )
+            # The native call writes a char * into a temporary slot; the
+            # bridge decodes it into an immutable YubaLANG string variable.
+            return
+        if isinstance(target, Pointer):
+            validate_pointer_target(target.target)
+            return
         if isinstance(target, Ownership):
-            raise ValueError(
-                f"Argument type '{format_descriptor(descriptor)}' is not "
-                "supported. Return owned<ptr<T>> with -> <pointer-variable> "
-                "instead of writing a pointer through out<...>."
-            )
+            if target.kind != "owned":
+                raise ValueError(
+                    f"Argument type '{format_descriptor(descriptor)}' is not "
+                    "supported. Output pointer ownership uses out<owned<ptr<T>>> "
+                    "when native code transfers an owned pointer."
+                )
+            validate_pointer_target(target.target.target)
+            return
         raise ValueError(
             f"Argument type '{format_descriptor(descriptor)}' is not "
-            "supported. out<T> accepts scalars, fixed arrays, or "
-            "struct<RecordName>."
+            "supported. out<T> accepts scalars, cstring, fixed arrays, "
+            "struct<RecordName>, ptr<T>, or owned<ptr<T>>."
         )
     if isinstance(descriptor, Callback):
         if not isinstance(descriptor.result, (Void, Scalar)):
@@ -477,12 +512,14 @@ def _yubalang_type(descriptor: Descriptor) -> str | None:
 
 CALL_USAGE = (
     "Usage: ffi call <library> <symbol> <return-type> "
-    "[<argument-type> <value> ...] [-> <destination>] "
-    "[calling=cdecl] [error <kind> <comparison> <code>]"
+    "[<argument-type> <value> ...] [varargs <type> <value> ...] "
+    "[-> <destination>] [calling=cdecl] "
+    "[error <kind> <comparison> <code>] "
+    "[error errno <kind> <comparison> <code>]"
 )
 ABI_USAGE = (
     "Usage: ffi abi <library> <symbol> <return-type> "
-    "[<argument-type> ...] [-> <dict-destination>] [calling=cdecl]"
+    "[<argument-type> ...] [varargs] [-> <dict-destination>] [calling=cdecl]"
 )
 _ERROR_COMPARISONS = frozenset({"=", "==", "!=", "<", "<=", ">", ">="})
 _CALLING_CONVENTIONS = frozenset({"cdecl"})
@@ -505,6 +542,8 @@ class FfiCallSignature:
     destination_type: str | None
     calling_convention: str
     error_mapping: FfiErrorMapping | None
+    variadic_arguments: tuple[tuple[Descriptor, str], ...] = ()
+    errno_mapping: FfiErrorMapping | None = None
 
 
 @dataclass(frozen=True)
@@ -515,6 +554,7 @@ class FfiAbiSignature:
     arguments: tuple[Descriptor, ...]
     destination: str | None
     calling_convention: str
+    variadic: bool = False
 
 
 def validate_calling_convention(value: str) -> str:
@@ -550,12 +590,22 @@ def _parse_argument_descriptor(token: str) -> Descriptor:
     return descriptor
 
 
-def _parse_error_mapping(parts: list[str], index: int) -> tuple[FfiErrorMapping, int]:
-    if index + 3 >= len(parts):
-        raise SyntaxError(
-            "FFI error mapping uses 'error <kind> <comparison> <code>'."
-        )
-    kind, comparison, code_token = parts[index + 1:index + 4]
+def _parse_variadic_descriptor(token: str) -> Descriptor:
+    try:
+        descriptor = parse_descriptor(token)
+    except DescriptorSyntaxError as error:
+        raise ValueError(
+            f"Invalid variadic C argument type '{token}': {error}"
+        ) from error
+    validate_variadic_descriptor(descriptor)
+    return descriptor
+
+
+def _validate_error_condition(
+    kind: str,
+    comparison: str,
+    code_token: str,
+) -> FfiErrorMapping:
     if kind not in ERROR_KINDS or kind in ("any", "error"):
         allowed = ", ".join(
             sorted(item for item in ERROR_KINDS if item not in ("any", "error"))
@@ -575,7 +625,42 @@ def _parse_error_mapping(parts: list[str], index: int) -> tuple[FfiErrorMapping,
             f"FFI error mapping code '{code_token}' must be an integer literal."
         ) from error
     normalized = "=" if comparison == "==" else comparison
-    return FfiErrorMapping(kind, normalized, code), index + 4
+    return FfiErrorMapping(kind, normalized, code)
+
+
+def _parse_error_mapping(parts: list[str], index: int) -> tuple[FfiErrorMapping, int]:
+    if index + 3 >= len(parts):
+        raise SyntaxError(
+            "FFI error mapping uses 'error <kind> <comparison> <code>'."
+        )
+    kind, comparison, code_token = parts[index + 1:index + 4]
+    if kind == "errno":
+        raise SyntaxError(
+            "FFI errno mapping uses "
+            "'error errno <kind> <comparison> <code>'."
+        )
+    if kind in _ERROR_COMPARISONS:
+        allowed = ", ".join(
+            sorted(item for item in ERROR_KINDS if item not in ("any", "error"))
+        )
+        raise ValueError(
+            f"Unknown FFI error kind '{kind}'. Use one of: {allowed}."
+        )
+    return _validate_error_condition(kind, comparison, code_token), index + 4
+
+
+def _parse_errno_mapping(parts: list[str], index: int) -> tuple[FfiErrorMapping, int]:
+    if index + 4 >= len(parts):
+        raise SyntaxError(
+            "FFI errno mapping uses "
+            "'error errno <kind> <comparison> <code>'."
+        )
+    kind, comparison, code_token = parts[index + 2:index + 5]
+    if kind in _ERROR_COMPARISONS or kind == "errno":
+        raise SyntaxError(
+            "FFI errno mapping uses 'error errno <kind> <comparison> <code>'."
+        )
+    return _validate_error_condition(kind, comparison, code_token), index + 5
 
 
 def parse_call_signature(parts: list[str]) -> FfiCallSignature:
@@ -586,9 +671,12 @@ def parse_call_signature(parts: list[str]) -> FfiCallSignature:
     symbol = parts[3]
     return_descriptor = _parse_return_descriptor(parts[4])
     arguments: list[tuple[Descriptor, str]] = []
+    variadic_arguments: list[tuple[Descriptor, str]] = []
+    variadic = False
     destination: str | None = None
     calling: str | None = None
     error_mapping: FfiErrorMapping | None = None
+    errno_mapping: FfiErrorMapping | None = None
     index = 5
     while index < len(parts):
         token = parts[index]
@@ -616,6 +704,13 @@ def parse_call_signature(parts: list[str]) -> FfiCallSignature:
             index += 1
             continue
         if token == "error":
+            if index + 1 < len(parts) and parts[index + 1] == "errno":
+                if errno_mapping is not None:
+                    raise SyntaxError(
+                        "FFI call specifies errno error mapping more than once."
+                    )
+                errno_mapping, index = _parse_errno_mapping(parts, index)
+                continue
             if error_mapping is not None:
                 raise SyntaxError(
                     "FFI call specifies error mapping more than once."
@@ -627,23 +722,44 @@ def parse_call_signature(parts: list[str]) -> FfiCallSignature:
                 "FFI error mapping uses 'error <kind> <comparison> <code>' "
                 "with spaces, not 'error=...'."
             )
+        if token == "varargs":
+            if variadic:
+                raise SyntaxError(
+                    "FFI call specifies 'varargs' more than once."
+                )
+            variadic = True
+            index += 1
+            continue
         if index + 1 >= len(parts):
+            kind = "variadic C" if variadic else "C"
             raise SyntaxError(
-                f"C argument type '{token}' requires a value; arguments use "
-                "<argument-type> <value> pairs."
+                f"{kind} argument type '{token}' requires a value; arguments "
+                "use <argument-type> <value> pairs."
             )
-        descriptor = _parse_argument_descriptor(token)
+        descriptor = (
+            _parse_variadic_descriptor(token)
+            if variadic
+            else _parse_argument_descriptor(token)
+        )
         value_token = parts[index + 1]
-        if value_token == "->" or value_token == "error" or value_token.startswith(
+        if value_token == "->" or value_token in ("error", "varargs") or value_token.startswith(
             ("calling=", "error=")
         ):
             raise SyntaxError(
                 f"C argument type '{token}' requires a value before "
                 f"'{value_token}'."
             )
-        arguments.append((descriptor, value_token))
+        if variadic:
+            variadic_arguments.append((descriptor, value_token))
+        else:
+            arguments.append((descriptor, value_token))
         index += 2
 
+    if variadic and not variadic_arguments:
+        raise SyntaxError(
+            "FFI 'varargs' requires at least one '<argument-type> <value>' "
+            "pair after it."
+        )
     convention = validate_calling_convention(calling if calling is not None else "")
     is_void = isinstance(return_descriptor, Void)
     if is_void and destination is not None:
@@ -668,6 +784,8 @@ def parse_call_signature(parts: list[str]) -> FfiCallSignature:
         destination_type=destination_type,
         calling_convention=convention,
         error_mapping=error_mapping,
+        variadic_arguments=tuple(variadic_arguments),
+        errno_mapping=errno_mapping,
     )
 
 
@@ -679,6 +797,7 @@ def parse_abi_signature(parts: list[str]) -> FfiAbiSignature:
     arguments: list[Descriptor] = []
     destination: str | None = None
     calling: str | None = None
+    variadic = False
     index = 5
     while index < len(parts):
         token = parts[index]
@@ -714,6 +833,19 @@ def parse_abi_signature(parts: list[str]) -> FfiAbiSignature:
                 "error mappings; place 'error <kind> <comparison> <code>' "
                 "on the corresponding ffi call."
             )
+        if token == "varargs":
+            if variadic:
+                raise SyntaxError(
+                    "ffi abi validation specifies 'varargs' more than once."
+                )
+            variadic = True
+            index += 1
+            continue
+        if variadic:
+            raise SyntaxError(
+                "FFI ABI 'varargs' must follow the fixed argument "
+                "descriptors and precede '->' or 'calling=cdecl'."
+            )
         arguments.append(_parse_argument_descriptor(token))
         index += 1
     convention = validate_calling_convention(calling if calling is not None else "")
@@ -724,6 +856,7 @@ def parse_abi_signature(parts: list[str]) -> FfiAbiSignature:
         arguments=tuple(arguments),
         destination=destination,
         calling_convention=convention,
+        variadic=variadic,
     )
 
 

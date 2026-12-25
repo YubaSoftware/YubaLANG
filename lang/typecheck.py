@@ -8,6 +8,16 @@ from dataclasses import dataclass
 from .ffi_types import (
     ABI_USAGE,
     CALL_USAGE,
+    FLOAT_SCALAR_NAMES,
+    Callback,
+    CString,
+    Descriptor,
+    FixedArray,
+    Out,
+    Ownership,
+    Pointer,
+    Scalar,
+    Struct,
     format_descriptor,
     ffi_descriptor_result_type,
     parse_abi_signature,
@@ -598,6 +608,148 @@ def _result_type(
     return None
 
 
+def _ffi_type_name(type_name: str) -> str:
+    """Return the base YubaLANG type name used for FFI argument checks."""
+    try:
+        return parse_type(type_name).name
+    except ValueError:
+        return type_name
+
+
+def _ffi_scalar_type_name(descriptor: Scalar) -> str:
+    if descriptor.name in FLOAT_SCALAR_NAMES:
+        return "float"
+    if descriptor.name == "bool":
+        return "bool"
+    return "int"
+
+
+def _ffi_pointer_argument_error(
+    descriptor: Descriptor,
+    actual_type: str,
+) -> str | None:
+    """Return a static diagnostic for a pointer-storage argument, if known."""
+    if isinstance(descriptor, Ownership):
+        pointer = descriptor.target
+        pointee = pointer.target
+        if descriptor.kind == "owned":
+            if actual_type != "pointer":
+                return (
+                    f"C {format_descriptor(descriptor)} argument requires a "
+                    "YubaLANG pointer variable."
+                )
+            return None
+        if actual_type == "pointer":
+            return None
+        if isinstance(pointee, Scalar):
+            expected = _ffi_scalar_type_name(pointee)
+            if actual_type == expected or (
+                expected == "float" and actual_type == "int"
+            ):
+                return None
+        elif isinstance(pointee, Struct):
+            if actual_type == pointee.name:
+                return None
+            expected = pointee.name
+        elif isinstance(pointee, FixedArray):
+            if actual_type in ("list", "bytearray"):
+                return None
+            expected = "list or bytearray"
+        elif isinstance(pointee, (CString, Pointer)):
+            expected = "pointer"
+        else:
+            expected = "pointer"
+        return (
+            f"C {format_descriptor(descriptor)} argument requires a "
+            f"YubaLANG {expected} variable or pointer handle, not "
+            f"'{actual_type}'."
+        )
+    return None
+
+
+def _ffi_argument_error(
+    descriptor: Descriptor,
+    value_token: str,
+    variables: dict[str, str | None],
+) -> str | None:
+    """Return a static diagnostic when a known variable type cannot match."""
+    if value_token not in variables:
+        return None
+    raw_type = variables.get(value_token)
+    if raw_type is None:
+        return None
+    actual_type = _ffi_type_name(raw_type)
+    if isinstance(descriptor, Out):
+        target = descriptor.target
+        if isinstance(target, Scalar):
+            expected = _ffi_scalar_type_name(target)
+            if actual_type != expected:
+                return (
+                    f"C {format_descriptor(descriptor)} argument requires a "
+                    f"YubaLANG {expected} variable, not '{raw_type}'."
+                )
+        elif isinstance(target, Struct):
+            if actual_type != target.name:
+                return (
+                    f"C {format_descriptor(descriptor)} argument requires a "
+                    f"YubaLANG {target.name} record variable, not '{raw_type}'."
+                )
+        elif isinstance(target, FixedArray):
+            if actual_type not in ("list", "bytearray"):
+                return (
+                    f"C {format_descriptor(descriptor)} argument requires a "
+                    f"YubaLANG list or bytearray variable, not '{raw_type}'."
+                )
+        elif isinstance(target, CString):
+            if actual_type != "string":
+                return (
+                    f"C {format_descriptor(descriptor)} argument requires a "
+                    f"YubaLANG string variable, not '{raw_type}'."
+                )
+        elif isinstance(target, (Pointer, Ownership)):
+            if actual_type != "pointer":
+                return (
+                    f"C {format_descriptor(descriptor)} argument requires a "
+                    f"YubaLANG pointer variable, not '{raw_type}'."
+                )
+    elif isinstance(descriptor, Ownership):
+        return _ffi_pointer_argument_error(descriptor, actual_type)
+    elif isinstance(descriptor, Scalar):
+        expected = _ffi_scalar_type_name(descriptor)
+        if expected == "float":
+            if actual_type not in ("float", "int"):
+                return (
+                    f"C {format_descriptor(descriptor)} argument requires a "
+                    f"YubaLANG float value, not '{raw_type}'."
+                )
+        elif actual_type != expected:
+            return (
+                f"C {format_descriptor(descriptor)} argument requires a "
+                f"YubaLANG {expected} value, not '{raw_type}'."
+            )
+    elif isinstance(descriptor, CString):
+        if actual_type not in ("string", "bytes", "bytearray"):
+            return (
+                f"C cstring argument requires a YubaLANG string value, not "
+                f"'{raw_type}'."
+            )
+    elif isinstance(descriptor, Struct):
+        if actual_type != descriptor.name:
+            return (
+                f"C struct<{descriptor.name}> argument requires a YubaLANG "
+                f"{descriptor.name} record variable, not '{raw_type}'."
+            )
+    elif isinstance(descriptor, FixedArray):
+        if actual_type not in ("list", "bytearray"):
+            return (
+                f"C {format_descriptor(descriptor)} argument requires a "
+                f"YubaLANG list or bytearray variable, not '{raw_type}'."
+            )
+    elif isinstance(descriptor, Callback):
+        return None
+    return None
+
+
 def _ffi_diagnostics(
     parts: list[str],
     variables: dict[str, str | None],
@@ -624,23 +776,42 @@ def _ffi_diagnostics(
     if parts[1] == "call":
         descriptors = [
             signature.return_descriptor,
-            *(descriptor for descriptor, _value in signature.arguments),
+            *(
+                descriptor
+                for descriptor, _value in signature.arguments
+            ),
+            *(
+                descriptor
+                for descriptor, _value in signature.variadic_arguments
+            ),
         ]
     for message in struct_record_errors(descriptors, record_types):
         code = "unknown-type" if message.startswith("Unknown struct") else "type-mismatch"
         diagnostics.append((message, code))
 
+    if parts[1] == "call":
+        for descriptor, value_token in (
+            *signature.arguments,
+            *signature.variadic_arguments,
+        ):
+            message = _ffi_argument_error(
+                descriptor, value_token, variables
+            )
+            if message is not None:
+                diagnostics.append((message, "type-mismatch"))
+
     destination = signature.destination
     if destination is not None:
         expected = variables.get(destination)
         if expected is not None:
+            expected_name = _ffi_type_name(expected)
             if parts[1] == "call":
                 result_type = ffi_descriptor_result_type(
                     signature.return_descriptor
                 )
                 if (
                     result_type is not None
-                    and expected != result_type
+                    and expected_name != result_type
                 ):
                     diagnostics.append((
                         f"C {format_descriptor(signature.return_descriptor)} "
@@ -648,7 +819,7 @@ def _ffi_diagnostics(
                         f"destination, not '{expected}'.",
                         "type-mismatch",
                     ))
-            elif expected != "dict":
+            elif expected_name != "dict":
                 diagnostics.append((
                     "FFI ABI validation destination must be a YubaLANG dict "
                     f"variable, not '{expected}'.",

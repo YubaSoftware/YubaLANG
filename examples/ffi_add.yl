@@ -1,3 +1,11 @@
 define var result: int = 0
 ffi call "./libnative_add.so" yubalang_add_i32 i32 i32 19 i32 23 -> result
 text output result
+
+define var accumulated: int = 40
+ffi call "./libnative_add.so" yubalang_accumulate_i32 void mut<ptr<i32>> accumulated i32 2
+text output accumulated
+
+define var total: int = 0
+ffi call "./libnative_add.so" yubalang_sum_i32 i32 i32 3 varargs i32 10 i32 20 i32 12 -> total
+text output total

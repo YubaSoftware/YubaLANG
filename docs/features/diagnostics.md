@@ -90,7 +90,7 @@ and pattern rules.
 | `process-error` | error | A subprocess failed to launch or exceeded an output bound. |
 | `timeout-error` | error | A network, process, or other blocking operation timed out. |
 | `socket-error` | error | A TCP socket connection, listener, or transfer failed. |
-| `ffi-error` | error | An FFI error-code mapping matched a native return code, or a callback violated the synchronous same-thread FFI contract. |
+| `ffi-error` | error | An FFI error-code or errno mapping matched, a `std.c` wrapper failed, or a callback violated the synchronous same-thread FFI contract. |
 | `runtime-error` | error | A fallback for runtime failures without a more specific code. |
 
 Runtime messages remain the authoritative detail. The code identifies the

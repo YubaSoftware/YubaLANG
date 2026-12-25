@@ -127,22 +127,40 @@ Use `assert <boolean> [message]` for assertions. Typed errors are created with
 ## Native C interface
 
 `ffi call` uses FFI v2 descriptors; descriptors are single whitespace-free
-tokens such as `i32`, `cstring`, `borrow<ptr<i32>>`, `mut<ptr<struct<Point>>>`,
-`owned<ptr<void>>`, `out<i64>`, `array<u8,4>`, `struct<Point>`, and
-`callback<i32(i32)>`.
+tokens such as `i32`, `u64`, `cstring`, `borrow<ptr<i32>>`,
+`mut<ptr<struct<Point>>>`, `owned<ptr<void>>`, `out<i64>`, `out<cstring>`,
+`array<u8,4>`, `struct<Point>`, and `callback<i32(i32)>`.
 
 ```text
-ffi call <library> <symbol> <return-type> [<argument-type> <value> ...] [-> <destination>] [calling=cdecl] [error <kind> <comparison> <code>]
-ffi abi <library> <symbol> <return-type> [<argument-type> ...] [-> <dict-destination>] [calling=cdecl]
+ffi call <library> <symbol> <return-type> [<argument-type> <value> ...] [varargs <argument-type> <value> ...] [-> <destination>] [calling=cdecl] [error <kind> <comparison> <code>] [error errno <kind> <comparison> <code>]
+ffi abi <library> <symbol> <return-type> [<argument-type> ...] [varargs] [-> <dict-destination>] [calling=cdecl]
 ```
 
 Use `borrow<ptr<T>>` for read-only pointers, `mut<ptr<T>>` for writeback
 pointers, and `owned<ptr<T>>` for ownership transfer and returned `pointer`
 handles. `cstring` carries UTF-8 strings, `out<T>` writes back scalar/struct/
-array output, and `struct<RecordName>` maps `int`/`float`/`bool` record fields to
-`i64`/`f64`/`bool`. Callbacks run only synchronously on the calling thread;
-escaped or wrong-thread callbacks, and callbacks in async code, raise
-`ffi-error`. See the [C ABI guide](c-abi.md).
+array/string/pointer output, and `struct<RecordName>` maps
+`int`/`float`/`bool` record fields to `i64`/`f64`/`bool`. Variadic calls list
+each variadic argument's type after `varargs` (`f32` promotes to `double`,
+`bool` and narrow integers to `int`). `error` and `error errno` clauses map
+native return codes and `errno` to catchable errors. Callbacks run only
+synchronously on the calling thread; escaped or wrong-thread callbacks, and
+callbacks in async code, raise `ffi-error`. See the [C ABI guide](c-abi.md).
+
+For common C-library calls without raw descriptors, import the typed `std.c`
+module (alias `c`):
+
+```hl
+import std.c as c
+
+define var length: int = 0
+func call c.strlen "YubaLANG" -> length
+text output length
+
+define var root: float = 0.0
+func call c.sqrt 81.0 -> root
+text output root
+```
 
 ## Documentation comments
 

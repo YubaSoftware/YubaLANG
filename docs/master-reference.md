@@ -943,11 +943,16 @@ The bundled runtime provides the reserved `std.*` modules: `std.path`,
 `std.process`, `std.http`, `std.socket`, `std.csv`, `std.url`, `std.hash`,
 `std.regex`, `std.glob`, `std.tempfile`, `std.archive`, `std.sqlite`,
 `std.uuid`, `std.decimal`, `std.statistics`, `std.logging`, `std.terminal`,
-`std.env`, `std.io`, and `std.sys`. Import a module and call its functions with
-`func call namespace.function`; see the
+`std.env`, `std.io`, `std.sys`, and `std.c` (alias `c`). Import a module and
+call its functions with `func call namespace.function`; see the
 [standard-library reference](features/standard-library.md) for APIs, limits, and
-security behavior. Bundled modules do not appear in manifests or lockfiles and
-are available offline; only `std.http` and `std.socket` use the network.
+security behavior. `std.c` provides typed wrappers over common host C-library
+functions (`strlen`, `strcmp`, `strcpy`, `memcpy`, `memset`, `atoi`, `strtol`,
+`sqrt`, `pow`, `sin`, `cos`, `malloc`, `calloc`, `realloc`, `free`, `time`,
+`clock`, and `getenv`) with YubaLANG value checks, moved pointer handles for
+allocation, and catchable `StdLibError` mapping for `errno` and return codes.
+Bundled modules do not appear in manifests or lockfiles and are available
+offline; only `std.http` and `std.socket` use the network.
 
 The API baseline is 1.0 and follows the YubaLANG runtime version. Paths use
 host-platform semantics, text APIs use strict UTF-8, and filesystem writes
@@ -1129,6 +1134,34 @@ intern names, use typed assignment/arithmetic/comparison and lazy
 mutation-validation fast paths, cache import metadata, and remove avoidable
 standard-library copies while preserving diagnostics and error locations.
 
+### Native acceleration
+
+An optional CPython C extension (`lang/_native.c`, loaded by `lang/native.py`)
+accelerates only common interpreter hot paths: command-line tokenization,
+simple integer/name binary expression evaluation, counted-loop validation,
+exact-int variable assignment, sequence indexing, and unconstrained list append.
+Every helper returns either an exact equivalent value or the exported `FALLBACK`
+sentinel, at which point the authoritative tree-walking Python path runs; values,
+diagnostics, source locations, and cleanup order are identical either way.
+Native acceleration is never required for correctness.
+
+`YUBALANG_NATIVE` selects the mode: `auto` (the default) loads a matching cached
+or prebuilt extension if present without compiling; `on` (also `1`, `true`,
+`enabled`, or `build`) loads it and builds on demand when missing; `off` (also
+`0`, `false`, `disabled`) disables it. `YUBALANG_NATIVE_BUILD=1` requests a
+build in `auto` mode, `YUBALANG_CC` overrides the compiler command, and
+`YUBALANG_NATIVE_CACHE_DIR` (or `YUBALANG_CACHE_DIR`) redirects the per-user
+cache under `native/`. Build explicitly with `py -3 tools/build_native.py`
+(`--force` rebuilds, `--check --json` reports availability). A pure-Python
+install works without a compiler; missing compilers or corrupt/stale cached
+artifacts fall back silently to Python. `lang.native.status()` reports the
+selected mode, load state, path, and error; `lang.native.reset_backend()` is a
+test/embedding helper for switching modes in one process. Differential tests in
+`tests/test_native.py` compare native-enabled and native-disabled runs across
+targeted programs, the conformance corpus, examples, and the full test suite.
+See the [performance guide](tools/performance.md#native-acceleration) for build
+commands and measured results.
+
 ## Language server
 
 Start with `YubaLANG --lsp` (or `py -3 YubaLANG.py --lsp` in a checkout). The
@@ -1162,9 +1195,12 @@ YubaLANG FFI v2 calls a local C library using explicit descriptors:
 
 ```text
 ffi call <library-path> <symbol> <return-type> [<argument-type> <value> ...]
-         [-> <destination>] [calling=cdecl] [error <kind> <comparison> <code>]
+         [varargs <argument-type> <value> ...]
+         [-> <destination>] [calling=cdecl]
+         [error <kind> <comparison> <code>]
+         [error errno <kind> <comparison> <code>]
 
-ffi abi <library-path> <symbol> <return-type> [<argument-type> ...]
+ffi abi <library-path> <symbol> <return-type> [<argument-type> ...] [varargs]
         [-> <dict-destination>] [calling=cdecl]
 ```
 
@@ -1173,15 +1209,22 @@ Descriptors are single whitespace-free tokens. Supported types are `i8`,
 `size_t`, `isize`, and `usize`, plus `void` for returns only; `cstring` for
 NUL-terminated UTF-8 strings; `borrow<ptr<T>>`, `mut<ptr<T>>`, and
 `owned<ptr<T>>` for explicitly annotated pointers to scalars, structs, arrays,
-or `void`; `out<T>` for scalar, struct, or fixed-array output parameters;
-`array<E,N>` for fixed arrays (lists copy in and write back, while `bytearray`
-`u8`/`i8` arrays alias storage without a copy); `struct<RecordName>` for
-non-generic records with `int` (`i64`), `float` (`f64`), `bool`, and nested
+`cstring`, `void`, or another `ptr<T>` (pointer-to-pointer); `out<T>` for
+scalar, struct, fixed-array, `cstring`, `ptr<T>`, or `owned<ptr<T>>` output
+parameters; `array<E,N>` for fixed arrays (lists copy in and write back, while
+`bytearray` `u8`/`i8` arrays alias storage without a copy); `struct<RecordName>`
+for non-generic records with `int` (`i64`), `float` (`f64`), `bool`, and nested
 C-compatible record fields; and `callback<ret(arg,...)>` for scalar/`cstring`
 callbacks that run only synchronously on the calling thread during the active
-`ffi call`. Raw pointers, nested pointers, pointers to `cstring`, `out<cstring>`,
-variadic functions, fixed-array returns, and callback returns from C are
-rejected before the native call with actionable diagnostics.
+`ffi call`.
+
+Variadic calls append `varargs` followed by explicit per-argument type/value
+pairs. Variadic arguments may be scalars, `cstring`, or ownership-annotated
+pointers; structs by value, fixed arrays, `out<...>`, callbacks, and `void` are
+rejected. C default promotions apply (`f32` to `double`, `bool` and narrow
+integers to `int`) and ownership/lifetime rules are unchanged. Raw `ptr<T>`
+arguments or returns, nested fixed arrays, fixed-array returns, and callback
+returns from C are rejected before the native call with actionable diagnostics.
 
 `owned<ptr<T>>` returns an opaque `pointer` handle whose ownership moves when
 passed as an owned argument; consumed handles cannot be reused and no memory is
@@ -1192,11 +1235,15 @@ violations. The async interaction rules in the async section apply.
 
 `ffi call` accepts `error <kind> <comparison> <code>` on integer returns to raise
 a catchable error of that kind with code `ffi-error` and the native return code
-in the error `value` field. Only `calling=cdecl` is supported; other conventions
-fail with guidance for 32-bit Windows shims. `ffi abi` validates host platform,
-machine, pointer width, byte order, calling convention, symbol metadata, and
+in the error `value` field. `error errno <kind> <comparison> <code>` maps the
+host `errno` read immediately after the native call, with the native errno in
+`value`. Only `calling=cdecl` is supported; other conventions fail with guidance
+for 32-bit Windows shims. `ffi abi` validates host platform, machine, pointer
+width, byte order, calling convention, variadic form, symbol metadata, and
 computed struct layouts in a YubaLANG dictionary. The portable test matrix runs
-on Windows, Linux, and macOS.
+on Windows, Linux, and macOS. The typed `std.c` wrappers described under the
+standard library cover common string, memory, conversion, math, allocation,
+time, and environment calls without hand-written per-program bindings.
 
 FFI v2 remains the only in-process native extension boundary in 1.5. The
 non-C extension evaluation recommends deferring WASM and a first-class extension
@@ -1249,9 +1296,13 @@ the 1.4 narrow bridge.
   values and `id()` values are not stable across runs.
 - FFI v2 pointers require explicit `borrow`, `mut`, or `owned` annotations and
   never free native memory implicitly. Callback pointers are valid only during
-  the same-thread synchronous call; async code cannot use callbacks, and
-  unsupported signatures fail before invoking native code where detection is
-  possible.
+  the same-thread synchronous call; async code cannot use callbacks, variadic
+  arguments require explicit per-call types, and unsupported signatures fail
+  before invoking native code where detection is possible. `std.c` allocation
+  handles follow the same moved-handle rules.
+- Native acceleration is an optional performance layer; every accelerated path
+  falls back to Python and preserves values, diagnostics, source locations, and
+  cleanup order. Pure-Python installs need no C compiler or extension.
 
 ## Versioning, governance, and future directions
 

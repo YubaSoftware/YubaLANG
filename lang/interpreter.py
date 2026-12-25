@@ -36,11 +36,15 @@ from .runtime import (
     AsyncTask,
     CancellationToken,
 )
+from .native import get_backend as _get_native_backend
 from .standard_library import is_standard_module, standard_module_functions
 from .string_builtins import resolve
 from .syntax import tokenize_line
 from .type_system import FunctionReference, format_type, parse_type
 
+
+_NATIVE = _get_native_backend()
+_NATIVE_FALLBACK = _NATIVE.FALLBACK if _NATIVE is not None else None
 
 _ENGINES = ("auto", "interpreter", "bytecode")
 
@@ -810,7 +814,6 @@ def _execute_try_block(
                     sections["catch"][1], namespace,
                 )
     finally:
-        runtime.exception_capture_depth -= 1
         finally_lines, finally_numbers = sections["finally"]
         if finally_lines:
             with runtime.scope():
@@ -1566,7 +1569,16 @@ def _execute_lines_reference(
                                     break
                     else:
                         count = evaluate_expression(condition, runtime)
-                        if not isinstance(count, int) or isinstance(count, bool):
+                        if _NATIVE is not None:
+                            validated = _NATIVE.loop_count(count)
+                            if validated is _NATIVE_FALLBACK:
+                                if not isinstance(count, int) or isinstance(count, bool):
+                                    raise TypeError(
+                                        "loop for count must evaluate to an integer."
+                                    )
+                            else:
+                                count = validated
+                        elif not isinstance(count, int) or isinstance(count, bool):
                             raise TypeError(
                                 "loop for count must evaluate to an integer."
                             )

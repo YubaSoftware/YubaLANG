@@ -18,7 +18,12 @@ from .async_runtime import (
     TaskGroup,
     VirtualClock,
 )
+from .native import get_backend as _get_native_backend
 from .type_system import FunctionReference, TypeSpec, format_type, is_known_type, parse_type
+
+
+_NATIVE = _get_native_backend()
+_NATIVE_FALLBACK = _NATIVE.FALLBACK if _NATIVE is not None else None
 
 
 @dataclass
@@ -670,6 +675,10 @@ class Runtime:
         raise ValueError(f"Variable '{name}' is not defined.")
 
     def assign_var(self, name: str, value: Any) -> None:
+        if _NATIVE is not None and type(value) is int:
+            assigned = _NATIVE.assign_variable(self, name, value)
+            if assigned is not _NATIVE_FALLBACK:
+                return
         variable = self.require_var(name)
         var_type = variable["type"]
         if var_type in self.type_aliases:

@@ -142,15 +142,15 @@ class RuntimeDiagnosticTests(unittest.TestCase):
     def test_command_tokenization_cache_reuses_immutable_results(self):
         _split_cached.cache_clear()
         with mock.patch(
-            "lang.syntax.shlex.split",
-            return_value=["text", "output", "ok"],
-        ) as split:
+            "lang.interpreter.tokenize_line",
+            return_value=("text", "output", "ok"),
+        ) as tokenize:
             first = _split_cached("text output ok")
             second = _split_cached("text output ok")
         self.assertEqual(first, ("text", "output", "ok"))
         self.assertEqual(second, first)
         self.assertIs(first, second)
-        split.assert_called_once()
+        tokenize.assert_called_once()
         _split_cached.cache_clear()
 
     def test_memory_exhaustion_has_a_source_diagnostic(self):

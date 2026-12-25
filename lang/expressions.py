@@ -6,7 +6,19 @@ import re
 from functools import lru_cache
 from typing import Any, Callable
 
+from .native import get_backend as _get_native_backend
 from .runtime import LambdaValue, RecordValue, Runtime, UserFunction
+
+
+_NATIVE = _get_native_backend()
+_NATIVE_FALLBACK = _NATIVE.FALLBACK if _NATIVE is not None else None
+
+
+@lru_cache(maxsize=8192)
+def _compile_native_expression(source: str) -> Any:
+    if _NATIVE is None:
+        return None
+    return _NATIVE.compile_expression(source)
 
 
 _STRING_METHODS = frozenset({
@@ -122,6 +134,10 @@ def _read_attribute(value: Any, name: str) -> Any:
 
 
 def _read_index(value: Any, index: Any) -> Any:
+    if _NATIVE is not None:
+        indexed = _NATIVE.get_index(value, index)
+        if indexed is not _NATIVE_FALLBACK:
+            return indexed
     if isinstance(value, (list, tuple, str, bytes, bytearray)):
         if not isinstance(index, int) or isinstance(index, bool):
             raise TypeError("Collection indices must be integers.")
@@ -1007,4 +1023,10 @@ def _evaluate_node(
 
 
 def evaluate_expression(source: str, runtime: Runtime) -> Any:
+    if _NATIVE is not None:
+        plan = _compile_native_expression(source)
+        if plan is not None:
+            result = _NATIVE.eval_expression(plan, runtime)
+            if result is not _NATIVE_FALLBACK:
+                return result
     return _evaluate_node(parse_expression(source), runtime, None)

@@ -48,6 +48,7 @@ the standard library before local or package modules.
 | `std.env` | `get`, `has`, `set`, `unset`, `all`, `args`, `cwd`, `chdir`, `home`, `temp_dir`, `platform`, `executable`, `pid`, `separator`, `path_separator`, `expand_vars`, `expand_user` |
 | `std.io` | `write`, `writeline`, `read`, `readline`, `flush`, `is_tty`, `encoding` |
 | `std.sys` | `argv`, `platform`, `version`, `limits`, `set_limit`, `exit` |
+| `std.c` (alias `c`) | `strlen`, `strcmp`, `strcpy`, `memcpy`, `memset`, `atoi`, `strtol`, `sqrt`, `pow`, `sin`, `cos`, `malloc`, `calloc`, `realloc`, `free`, `time`, `clock`, `getenv` |
 
 `func call namespace.function ... -> destination` stores the result in an
 existing variable. Use `bytes` for binary values, `dict` for JSON objects and
@@ -311,6 +312,39 @@ string for the text stream or bytes/bytearray for the binary stream.
 remaining stream operations. The text stream uses the host encoding; the
 binary stream bypasses text encoding.
 
+## C runtime wrappers
+
+`std.c` (also importable as `c`) exposes typed wrappers over the host C runtime
+and math library so programs do not repeat raw `ffi call` signatures. Functions
+are available where the host library exports them; the supported Windows, Linux,
+and macOS runtimes provide all 18:
+
+- String and memory: `strlen(text)`, `strcmp(left, right)`, `strcpy(text)`,
+  `memcpy(source, count)`, and `memset(byte_value, count)`. Strings are UTF-8
+  and reject embedded NUL; `memcpy`/`memset` return bounded byte results and
+  reject negative or oversized counts.
+- Conversion: `atoi(text)` and `strtol(text, base=10)` with base `0` or `2..36`.
+  `atoi` raises catchable kind `overflow` outside the C `int` range and returns
+  `0` when no digits are present. `strtol` raises kind `overflow` on `ERANGE` or
+  C `long` overflow and kind `value` when no digits convert.
+- Math: `sqrt(number)`, `pow(base, exponent)`, `sin(number)`, and `cos(number)`
+  return floats after finite-number validation. Domain errors such as negative
+  `sqrt` or `0` to a negative power raise kind `value`; errno or non-finite
+  overflow raises kind `overflow`.
+- Allocation: `malloc(size)`, `calloc(count, size)`, `realloc(handle, size)`,
+  and `free(handle)` return and consume opaque `pointer` handles (the same moved
+  `FfiPointer` handles used by `owned<ptr<T>>`). `realloc` and `free` mark the
+  input handle moved and reject null, non-handle, or already moved handles.
+  Allocation failure raises kind `memory`.
+- Time and environment: `time()`, `clock()`, and `getenv(name)`. `getenv`
+  returns `none` when unset; empty names and embedded NUL are rejected. `time`
+  and `clock` raise kind `io` on failure.
+
+All failures are catchable `StdLibError` values with code `ffi-error` and a
+`value` field carrying the native errno or relevant numeric result. See the
+[C ABI guide](c-abi.md#portable-stdc-wrappers) for the full per-function rules
+and an example.
+
 ## Runtime limits
 
 Every runtime has configurable bounds. The defaults are:
@@ -348,8 +382,8 @@ error. `catch <variable>` stores a dictionary with `kind`, `message`, `code`,
 message, so existing `text output problem` examples keep working. Use
 `catch <kind> as <variable>` to handle only one kind, such as `io`, `type`,
 `value`, `index`, `key`, `regex`, `archive`, `sqlite`, `http`, `process`,
-`socket`, `timeout`, or `limit`. A non-matching kind rethrows the original
-error.
+`socket`, `timeout`, `limit`, `ffi`, `overflow`, or `memory`. A non-matching
+kind rethrows the original error.
 
 ```hl
 define var problem: dict = {}

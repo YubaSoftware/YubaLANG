@@ -303,3 +303,87 @@ sample size, which is why startup-sensitive scripts stay on the interpreter in
 representative rather than exact; the durable gates are the passing `--check`
 run and the differential tests comparing both engines on the full suite,
 conformance cases, examples, diagnostics, and cleanup.
+
+## Native acceleration
+
+Milestone 5b adds an optional CPython extension, `lang/_native.c`, loaded by
+`lang/native.py`. It is a pure performance layer over the authoritative
+tree-walking interpreter: every helper either returns an exact equivalent value
+or the exported `FALLBACK` sentinel, at which point the normal source-located
+Python path runs. Values, diagnostics, source locations, and cleanup order are
+identical with acceleration enabled or disabled. The extension accelerates
+only these hot operations:
+
+- Command-line tokenization for unquoted lines without escapes or comments
+  (quoted, escaped, or comment-bearing lines use the `shlex` fallback).
+- Simple integer/identifier binary `+`, `-`, and `*` expression evaluation;
+  arbitrary-precision results fall back to Python numeric operations and
+  unsupported expressions use the normal evaluator.
+- Counted-loop integer validation.
+- Exact-`int` variable assignment when no profiler, constant, alias, or
+  non-`int` type is involved.
+- Sequence indexing and unconstrained list append within collection limits;
+  typed/generic collections fall back to the full mutation validator.
+
+The extension is optional and never required for correctness. A pure-Python
+install works without a C compiler. Build it for the running interpreter with:
+
+```powershell
+py -3 tools\build_native.py
+py -3 tools\build_native.py --force
+py -3 tools\build_native.py --check --json
+```
+
+`YUBALANG_NATIVE` selects the loading mode:
+
+| Value | Behavior |
+| --- | --- |
+| `auto` (default) | Load a matching cached or prebuilt extension if present; never compile. |
+| `on` (also `1`, `true`, `enabled`, `always`) | Load the extension, building it on demand when missing. |
+| `build` | Build first, then load. |
+| `off` (also `0`, `false`, `no`, `disabled`, `never`) | Disable native acceleration and use Python. |
+
+`YUBALANG_NATIVE_BUILD=1` requests a build in `auto` mode, `YUBALANG_CC` (or
+`CC`) overrides the compiler command, and `YUBALANG_NATIVE_CACHE_DIR` (or
+`YUBALANG_CACHE_DIR`) redirects the per-user cache under its `native/`
+subdirectory. Compiler discovery tries `clang`, `cc`, and `gcc` on `PATH`; on
+Windows it also checks `C:\Program Files\LLVM\bin\clang.exe` and
+`C:\Program Files (x86)\LLVM\bin\clang.exe`. The cache key includes the source
+CRC, Python cache tag, platform, and extension suffix, so edits to
+`lang/_native.c` or changing interpreters never reuses a mismatched binary.
+Missing compilers, build failures, and corrupt or stale cached artifacts fall
+back silently to Python. `lang.native.status()` reports the mode, load state,
+path, and last error; `lang.native.reset_backend()` is an embedding/test helper
+for switching modes in one process. Set `YUBALANG_NATIVE=off` to disable
+acceleration.
+
+Measured on the same Windows 11 / Python 3.14.0 host with the interpreter
+engine and bytecode cache disabled, the in-process medians for the tracked
+workloads were (five runs, 1,000 iterations; alternating off/on cycles in one
+process for the execution workloads and the benchmark harness for
+`parse_check`):
+
+| Workload | Native off | Native on | Change |
+| --- | ---: | ---: | ---: |
+| Parse/check (tokenization) | 1.15 ms | 0.39 ms | -65.7% |
+| Function calls | 13.48 ms | 13.78 ms | +2.2% |
+| Loops | 19.98 ms | 16.92 ms | -15.3% |
+| Arithmetic | 56.97 ms | 48.17 ms | -15.4% |
+| Collection construction | 23.04 ms | 10.16 ms | -55.9% |
+| Collection iteration | 22.28 ms | 19.56 ms | -12.2% |
+| Record access | 25.74 ms | 26.43 ms | +2.7% |
+| Record methods | 52.93 ms | 53.40 ms | +0.9% |
+| String building | 22.94 ms | 23.24 ms | +1.3% |
+
+The accelerated paths win on tokenization, loops, arithmetic, collection
+construction, and collection iteration. Non-accelerated workloads stay within
+roughly 1-3% of the Python path (guard checks plus host noise). On this host
+loading the extension adds about 100-150 KB of traced memory (roughly 1.5-2.2%
+on small and loop workloads), while `collection_construction` peak traced bytes
+drop from 7.62 MB to 6.58 MB (-13.7%) because validated list appends skip the
+Python candidate list copy. Empty-program startup execution is unchanged
+(1.29 ms median both modes; process medians 0.334 s off and 0.337 s on are
+within host noise). Differential tests in `tests/test_native.py` compare
+enabled and disabled runs across targeted programs, the conformance corpus, the
+fuzz regression corpus, examples, and the full test suite while checking
+output, diagnostics, source locations, and cleanup order.

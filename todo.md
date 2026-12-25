@@ -2,7 +2,7 @@
 
 Status: **in progress.** This checklist is the canonical record of YubaLANG 1.5
 work. Checked items are delivered and validated; unchecked items are planned or
-explicitly deferred. Milestones 0 through 4 are complete; Milestone 5 is next.
+explicitly deferred. Milestones 0 through 5b are complete; Milestone 6 is next.
 Keep YubaLANG runtime responsibilities separate from YubaPKG package resolution
 and installation.
 
@@ -271,56 +271,56 @@ only the most common interpreter operations instead of rewriting the runtime in 
 
 ### Broad C ABI and libc access
 
-- [ ] Publish a stable ABI description covering scalars, pointers, strings,
+- [x] Publish a stable ABI description covering scalars, pointers, strings,
   arrays, structs, callbacks, variadic calls, and out-parameters.
-- [ ] Add the full scalar set: `i8`/`i16`/`i32`/`i64`, `u8`/`u16`/`u32`/`u64`,
+- [x] Add the full scalar set: `i8`/`i16`/`i32`/`i64`, `u8`/`u16`/`u32`/`u64`,
   `f32`/`f64`, `bool`, `size_t`, `cstring`/UTF-8 strings, and `void*`/typed
   pointers.
-- [ ] Support nested structs by value and by pointer, fixed-size arrays,
+- [x] Support nested structs by value and by pointer, fixed-size arrays,
   pointer-to-pointer, and out-parameters.
-- [ ] Support variadic C functions with explicit per-call argument types, plus
+- [x] Support variadic C functions with explicit per-call argument types, plus
   explicit ownership/lifetime rules.
-- [ ] Expose common C and libc functions without hand-written bindings for every
+- [x] Expose common C and libc functions without hand-written bindings for every
   program: string and memory (`strlen`, `strcmp`, `strcpy`, `memcpy`, `memset`),
   conversion (`atoi`, `strtol`), math (`sqrt`, `pow`, `sin`, `cos`), allocation
   (`malloc`, `calloc`, `realloc`, `free`), time (`time`, `clock`), and
   environment (`getenv`) where the platform exposes them.
-- [ ] Add a portable `std.c`-style module that wraps the common calls in
+- [x] Add a portable `std.c`-style module that wraps the common calls in
   YubaLANG-typed functions so programs do not repeat raw `ffi call` signatures.
-- [ ] Map `errno` and error return codes to exceptions with documented
+- [x] Map `errno` and error return codes to exceptions with documented
   per-function rules.
-- [ ] Keep every call type-checked against its declared signature and reject
+- [x] Keep every call type-checked against its declared signature and reject
   mismatches with diagnostics instead of crashing where detection is possible.
-- [ ] Document ownership, lifetime, thread, variadic, and ABI-difference rules
+- [x] Document ownership, lifetime, thread, variadic, and ABI-difference rules
   in the C interoperability guide.
 
 ### Native acceleration of common operations
 
-- [ ] Add a small, optional C extension that accelerates only the hottest
+- [x] Add a small, optional C extension that accelerates only the hottest
   interpreter operations, starting with command-line tokenization, expression
   evaluation, loop counting, assignment, and collection indexing/append.
-- [ ] Keep the tree-walking interpreter authoritative: every accelerated path
+- [x] Keep the tree-walking interpreter authoritative: every accelerated path
   must fall back to Python and produce identical values, diagnostics, source
   locations, and cleanup order.
-- [ ] Measure each accelerated path against the recorded baseline and keep it
+- [x] Measure each accelerated path against the recorded baseline and keep it
   only if it wins on the tracked workloads without a startup or memory
   regression.
-- [ ] Build the extension on demand and treat it as optional, so a pure-Python
+- [x] Build the extension on demand and treat it as optional, so a pure-Python
   install still works on every supported platform.
-- [ ] Add differential tests that run the full suite, conformance corpus, and
+- [x] Add differential tests that run the full suite, conformance corpus, and
   examples with the extension enabled and disabled and compare output and
   diagnostics.
-- [ ] Document which operations are native, how to build the extension, and how
+- [x] Document which operations are native, how to build the extension, and how
   to disable it.
 
 **Exit criteria**
 
-- The ABI description and guide match the implemented type and ownership rules.
-- Common libc calls are available through a typed wrapper without per-program
+- [x] The ABI description and guide match the implemented type and ownership rules.
+- [x] Common libc calls are available through a typed wrapper without per-program
   bindings.
-- Every accelerated path is optional, falls back to Python, and passes
+- [x] Every accelerated path is optional, falls back to Python, and passes
   differential tests with identical output and diagnostics.
-- Native acceleration wins on the recorded workloads without a startup or memory
+- [x] Native acceleration wins on the recorded workloads without a startup or memory
   regression.
 
 ## Milestone 6 - Tooling, compatibility, and release gates

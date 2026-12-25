@@ -24,7 +24,7 @@ paths in an example resolve from that directory.
 | [Generators](../../examples/generators.yl) | Yielding values for collection iteration. |
 | [Deferred cleanup](../../examples/defer.yl) | LIFO cleanup with `defer` blocks. |
 | [Language ergonomics](../../examples/language_ergonomics.yl) | Type aliases, enums and matching, defaulted records, constants, collection loops, destructuring, lambdas, optional chaining, null-coalescing, and unpacking. |
-| [C ABI](../../examples/ffi_add.yl) | Calling a native C function. See the [C ABI guide](../features/c-abi.md) to build the library for your platform. |
+| [C ABI](../../examples/ffi_add.yl) | Calling native C functions by value, mutable pointer, and variadic signature. See the [C ABI guide](../features/c-abi.md) to build the library for your platform. |
 
 Run the testing example with `YubaLANG test examples/testing`. The
 [multi-module project tutorial](../projects/project-tutorial.md) adds a local package

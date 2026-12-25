@@ -1,6 +1,11 @@
+from .native import get_backend as _get_native_backend
 from .runtime import Runtime
 from .string_builtins import resolve
 from .type_system import parse_type
+
+
+_NATIVE = _get_native_backend()
+_NATIVE_FALLBACK = _NATIVE.FALLBACK if _NATIVE is not None else None
 
 
 def execute_collection_command(parts: list[str], runtime: Runtime) -> None:
@@ -16,6 +21,10 @@ def execute_collection_command(parts: list[str], runtime: Runtime) -> None:
 
     if collection_type == "list" and action == "append" and len(parts) == 4:
         value = resolve(parts[3], runtime)
+        if _NATIVE is not None:
+            appended = _NATIVE.append_collection(runtime, collection, value)
+            if appended is not _NATIVE_FALLBACK:
+                return
         runtime.validate_container_mutation(
             collection,
             candidate_factory=lambda: [*collection, value],
@@ -32,6 +41,11 @@ def execute_collection_command(parts: list[str], runtime: Runtime) -> None:
         return
     if collection_type == "list" and action == "get" and len(parts) == 5:
         index, destination = int(parts[3]), parts[4]
+        if _NATIVE is not None:
+            item = _NATIVE.get_index(collection, index)
+            if item is not _NATIVE_FALLBACK:
+                runtime.assign_var(destination, item)
+                return
         runtime.assign_var(destination, collection[index])
         return
     if collection_type == "list" and action == "len" and len(parts) == 4:
@@ -64,6 +78,11 @@ def execute_collection_command(parts: list[str], runtime: Runtime) -> None:
         return
     if collection_type == "tuple" and action == "get" and len(parts) == 5:
         index, destination = int(parts[3]), parts[4]
+        if _NATIVE is not None:
+            item = _NATIVE.get_index(collection, index)
+            if item is not _NATIVE_FALLBACK:
+                runtime.assign_var(destination, item)
+                return
         runtime.assign_var(destination, collection[index])
         return
     raise SyntaxError(f"Invalid {collection_type} operation or arguments.")

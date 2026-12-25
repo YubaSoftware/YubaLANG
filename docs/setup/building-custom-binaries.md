@@ -599,20 +599,37 @@ C ABI support is platform- and toolchain-dependent. The repository's
 `examples/ffi_add.yl` example requires compiling an external library:
 
 ```sh
-cc -shared -fPIC -o examples/libffi_add.so examples/ffi_add.c
+clang -shared -fPIC -o examples/libnative_add.so examples/ffi_add.c
 ./dist/YubaLANG examples/ffi_add.yl
 ```
 
 On macOS:
 
 ```sh
-cc -dynamiclib -o examples/libffi_add.dylib examples/ffi_add.c
+clang -dynamiclib -o examples/libnative_add.dylib examples/ffi_add.c
 ./dist/YubaLANG examples/ffi_add.yl
 ```
 
-On Windows, C ABI library names and toolchain commands depend on the compiler
-and runtime used. Review the [C ABI guide](../features/c-abi.md) and test only
-with native libraries matching the binary architecture.
+On Windows with clang:
+
+```powershell
+& "C:\Program Files\LLVM\bin\clang.exe" -shared examples\ffi_add.c -o examples\libnative_add.dll
+.\dist\YubaLANG.exe examples\ffi_add.yl
+```
+
+Set the library filename in `examples/ffi_add.yl` to match the built library.
+The example prints `42` three times. C ABI library names and toolchain commands
+depend on the compiler and runtime used; review the
+[C ABI guide](../features/c-abi.md) and test only with native libraries
+matching the binary architecture.
+
+The optional YubaLANG native acceleration extension is separate from FFI
+libraries. A pure-Python or bundled install works without it; to build it
+against the running Python interpreter, use the clang command via
+`py -3 tools/build_native.py` (or set `YUBALANG_NATIVE=on` to build on demand)
+and set `YUBALANG_NATIVE=off` to disable loading. See the
+[performance guide](../tools/performance.md#native-acceleration) for compiler
+discovery, cache paths, and the list of accelerated operations.
 
 ## Cross-compilation limitations
 
