@@ -5,6 +5,15 @@ import re
 from collections import ChainMap
 from dataclasses import dataclass
 
+from .ffi_types import (
+    ABI_USAGE,
+    CALL_USAGE,
+    format_descriptor,
+    ffi_descriptor_result_type,
+    parse_abi_signature,
+    parse_call_signature,
+    struct_record_errors,
+)
 from .runtime import TYPES
 from .syntax import tokenize_line
 from .enums import _split_declarations
@@ -445,6 +454,13 @@ def _compatible(
         )
     if actual_spec.name == "int" and expected_spec.name == "float":
         return True
+    if actual_spec.name == "none" and expected_spec.name == "pointer":
+        return True
+    if actual_spec.name == "string" and expected_spec.name in (
+        "bytes",
+        "bytearray",
+    ):
+        return True
     if actual_spec.name != expected_spec.name:
         return False
     if not expected_spec.arguments:
@@ -561,10 +577,17 @@ def _result_type(
         return parts[3], parts[2]
     if command == "slice" and len(parts) in (5, 6):
         return parts[4], variables.get(parts[1])
-    if command == "ffi" and len(parts) >= 7 and "->" in parts:
-        result_types = {"i32": "int", "i64": "int", "f64": "float", "bool": "bool"}
-        if parts[4] in result_types:
-            return parts[parts.index("->") + 1], result_types[parts[4]]
+    if command == "ffi" and len(parts) >= 5 and parts[1] == "call":
+        try:
+            signature = parse_call_signature(parts)
+        except (SyntaxError, TypeError, ValueError):
+            return None
+        if signature.destination is None:
+            return None
+        result_type = ffi_descriptor_result_type(signature.return_descriptor)
+        if result_type is None:
+            return None
+        return signature.destination, result_type
     if command == "func" and len(parts) >= 5 and parts[1] == "call" and "->" in parts:
         function_type = _type_of(parts[2], variables, functions)
         if function_type is not None:
@@ -573,6 +596,65 @@ def _result_type(
                 return parts[parts.index("->") + 1], format_type(spec.arguments[-1])
         return parts[parts.index("->") + 1], None
     return None
+
+
+def _ffi_diagnostics(
+    parts: list[str],
+    variables: dict[str, str | None],
+    record_types: dict[str, dict[str, str]],
+) -> list[tuple[str, str]]:
+    """Return actionable static diagnostics for an ``ffi`` command."""
+    if len(parts) < 2 or parts[1] not in ("call", "abi"):
+        return [(f"{CALL_USAGE} Or: {ABI_USAGE}", "invalid-syntax")]
+    try:
+        if parts[1] == "call":
+            signature = parse_call_signature(parts)
+        else:
+            signature = parse_abi_signature(parts)
+    except SyntaxError as error:
+        return [(str(error), "invalid-syntax")]
+    except (TypeError, ValueError) as error:
+        return [(str(error), "type-mismatch")]
+
+    diagnostics: list[tuple[str, str]] = []
+    descriptors = [
+        signature.return_descriptor,
+        *(argument for argument in signature.arguments),
+    ]
+    if parts[1] == "call":
+        descriptors = [
+            signature.return_descriptor,
+            *(descriptor for descriptor, _value in signature.arguments),
+        ]
+    for message in struct_record_errors(descriptors, record_types):
+        code = "unknown-type" if message.startswith("Unknown struct") else "type-mismatch"
+        diagnostics.append((message, code))
+
+    destination = signature.destination
+    if destination is not None:
+        expected = variables.get(destination)
+        if expected is not None:
+            if parts[1] == "call":
+                result_type = ffi_descriptor_result_type(
+                    signature.return_descriptor
+                )
+                if (
+                    result_type is not None
+                    and expected != result_type
+                ):
+                    diagnostics.append((
+                        f"C {format_descriptor(signature.return_descriptor)} "
+                        f"result requires a YubaLANG {result_type} "
+                        f"destination, not '{expected}'.",
+                        "type-mismatch",
+                    ))
+            elif expected != "dict":
+                diagnostics.append((
+                    "FFI ABI validation destination must be a YubaLANG dict "
+                    f"variable, not '{expected}'.",
+                    "type-mismatch",
+                ))
+    return diagnostics
 
 
 def _expand_aliases(
@@ -1093,6 +1175,11 @@ def check_types_detailed(
             record_types[parts[2]] = fields
             record_defaults[parts[2]] = defaults
             continue
+        if parts[0] == "ffi":
+            for message, code in _ffi_diagnostics(
+                parts, variables, record_types
+            ):
+                report(line_number, message, code)
         if parts[0] == "record" and len(parts) >= 4 and parts[1] == "create":
             record_name, variable_name = parts[2], parts[3]
             fields = record_types.get(record_name)
@@ -1451,7 +1538,15 @@ def check_types_detailed(
         expected = declared_type(destination)
         if expected is None:
             expected = variables.get(destination)
-        if actual is not None and expected is not None and not _compatible(actual, expected):
+        ffi_call = (
+            command == "ffi" and len(parts) >= 2 and parts[1] == "call"
+        )
+        if (
+            not ffi_call
+            and actual is not None
+            and expected is not None
+            and not _compatible(actual, expected)
+        ):
             report(
                 line_number,
                 f"Type mismatch: command result has type '{actual}' but destination "

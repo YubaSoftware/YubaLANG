@@ -183,6 +183,7 @@ type define Names = list[string]
 | `none` | The single `none` value; useful in optional types. |
 | `list`, `dict`, `set`, `tuple` | Mutable list, mutable mapping, mutable set, and immutable tuple. |
 | `bytes`, `bytearray` | Immutable bytes and mutable byte sequence. |
+| `pointer` | Opaque owned native pointer handle returned by FFI v2 `owned<ptr<T>>` results. |
 | `file` | Open file handle created by `open`. |
 | `iterator` | Iterator created by `iter`. |
 
@@ -687,6 +688,13 @@ standard-library calls `std.fs.*`, `std.process.run`, `std.http.request`,
 well as qualified `std.<module>.<function>` calls, and does not flag the
 `_async` variants. Use an async API or timer inside async functions.
 
+FFI callbacks are synchronous and restricted to the same thread as the active
+`ffi call`. Using a callback inside an async function or task raises an
+`ffi-error`; async functions cannot be passed as callbacks, callbacks cannot
+invoke async functions, and callbacks cannot return async tasks. Escaped or
+wrong-thread callback invocations are captured as `ffi-error` violations rather
+than re-entering YubaLANG after the call has returned.
+
 #### Async standard-library APIs and deterministic test paths
 
 All `_async` standard-library functions are eager `AsyncTask` wrappers: the
@@ -1150,17 +1158,54 @@ requires a generic LSP client extension. See
 
 ## Native C interface
 
-YubaLANG can call a local C library using:
+YubaLANG FFI v2 calls a local C library using explicit descriptors:
 
 ```text
-ffi call <library-path> <symbol> <return-type> [<argument-type> <value> ...] [-> <destination>]
+ffi call <library-path> <symbol> <return-type> [<argument-type> <value> ...]
+         [-> <destination>] [calling=cdecl] [error <kind> <comparison> <code>]
+
+ffi abi <library-path> <symbol> <return-type> [<argument-type> ...]
+        [-> <dict-destination>] [calling=cdecl]
 ```
 
-Supported value types are `i32`, `i64`, `f64`, and `bool`; return types also
-include `void`. Arguments are passed by value using the host C calling
-convention. Pointers, strings, structures, callbacks, and ownership transfer
-are unsupported. Native code can crash or corrupt the process; call only
-trusted libraries. See the [C ABI guide](features/c-abi.md).
+Descriptors are single whitespace-free tokens. Supported types are `i8`,
+`i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`, `bool`,
+`size_t`, `isize`, and `usize`, plus `void` for returns only; `cstring` for
+NUL-terminated UTF-8 strings; `borrow<ptr<T>>`, `mut<ptr<T>>`, and
+`owned<ptr<T>>` for explicitly annotated pointers to scalars, structs, arrays,
+or `void`; `out<T>` for scalar, struct, or fixed-array output parameters;
+`array<E,N>` for fixed arrays (lists copy in and write back, while `bytearray`
+`u8`/`i8` arrays alias storage without a copy); `struct<RecordName>` for
+non-generic records with `int` (`i64`), `float` (`f64`), `bool`, and nested
+C-compatible record fields; and `callback<ret(arg,...)>` for scalar/`cstring`
+callbacks that run only synchronously on the calling thread during the active
+`ffi call`. Raw pointers, nested pointers, pointers to `cstring`, `out<cstring>`,
+variadic functions, fixed-array returns, and callback returns from C are
+rejected before the native call with actionable diagnostics.
+
+`owned<ptr<T>>` returns an opaque `pointer` handle whose ownership moves when
+passed as an owned argument; consumed handles cannot be reused and no memory is
+freed implicitly. `mut` and `out` write changes back after a successful call;
+`borrow` does not. Callbacks capture exceptions and re-raise them after the
+native call, and escaped or wrong-thread callback invocations become `ffi-error`
+violations. The async interaction rules in the async section apply.
+
+`ffi call` accepts `error <kind> <comparison> <code>` on integer returns to raise
+a catchable error of that kind with code `ffi-error` and the native return code
+in the error `value` field. Only `calling=cdecl` is supported; other conventions
+fail with guidance for 32-bit Windows shims. `ffi abi` validates host platform,
+machine, pointer width, byte order, calling convention, symbol metadata, and
+computed struct layouts in a YubaLANG dictionary. The portable test matrix runs
+on Windows, Linux, and macOS.
+
+FFI v2 remains the only in-process native extension boundary in 1.5. The
+non-C extension evaluation recommends deferring WASM and a first-class extension
+protocol, preferring a documented subprocess protocol if a concrete non-C need
+arises. Native code can crash or corrupt the process; call only trusted
+libraries and match declarations exactly. See the
+[C ABI guide](features/c-abi.md) for ownership, platform differences, crash risk,
+safe wrapper patterns without automatic binding generation, and migration from
+the 1.4 narrow bridge.
 
 ## Runtime behavior and limitations
 
@@ -1202,8 +1247,11 @@ trusted libraries. See the [C ABI guide](features/c-abi.md).
 - Dictionaries preserve insertion order; sets do not promise iteration order.
   Sorted standard-library results are stable and locale-independent. Raw hash
   values and `id()` values are not stable across runs.
-- The C bridge is intentionally narrow and does not transfer pointers or
-  ownership.
+- FFI v2 pointers require explicit `borrow`, `mut`, or `owned` annotations and
+  never free native memory implicitly. Callback pointers are valid only during
+  the same-thread synchronous call; async code cannot use callbacks, and
+  unsupported signatures fail before invoking native code where detection is
+  possible.
 
 ## Versioning, governance, and future directions
 
@@ -1234,8 +1282,10 @@ construction, methods, and code-running constructors; inheritance remains
 outside 1.4.
 The current package workflow does not build generated code or native
 dependencies into application bundles; that scope remains gated on concrete
-distribution needs. The C ABI remains the only native extension boundary; no
-non-C plugin mechanism is defined.
+distribution needs. The C ABI remains the only in-process native extension
+boundary; the 1.5 non-C extension evaluation recommends keeping WASM and a
+first-class extension protocol deferred and preferring a documented subprocess
+protocol first if a concrete need appears.
 
 For an introductory path, begin with the [getting-started guide](guides/getting-started.md)
 and [documentation guide](index.md), then

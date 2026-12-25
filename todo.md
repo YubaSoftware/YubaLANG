@@ -237,32 +237,32 @@ Add structured concurrency with deterministic scheduling by default.
 
 Widen the C boundary while keeping ownership explicit.
 
-- [ ] Add additional scalar types, pointers, `cstring`/UTF-8 strings, fixed
+- [x] Add additional scalar types, pointers, `cstring`/UTF-8 strings, fixed
   arrays, structs by value and by pointer, and out-parameters.
-- [ ] Add ownership and borrowing annotations for pointers with no hidden copies.
-- [ ] Add callbacks with documented lifetime and thread restrictions.
-- [ ] Add error-code to exception mapping and a documented calling-convention
+- [x] Add ownership and borrowing annotations for pointers with no hidden copies.
+- [x] Add callbacks with documented lifetime and thread restrictions.
+- [x] Add error-code to exception mapping and a documented calling-convention
   check.
-- [ ] Add build-time ABI validation where platform information is available.
-- [ ] Reject unsupported signatures with actionable diagnostics instead of
+- [x] Add build-time ABI validation where platform information is available.
+- [x] Reject unsupported signatures with actionable diagnostics instead of
   crashes where detection is possible.
-- [ ] Document a safe wrapper pattern for common library shapes without
+- [x] Document a safe wrapper pattern for common library shapes without
   generating bindings automatically.
-- [ ] Evaluate a non-C extension path, such as WASM or a subprocess protocol, and
+- [x] Evaluate a non-C extension path, such as WASM or a subprocess protocol, and
   record a recommendation; implementation stays deferred.
-- [ ] Test strings, structs, callbacks, out-parameters, and error mapping on every
+- [x] Test strings, structs, callbacks, out-parameters, and error mapping on every
   supported platform.
-- [ ] State and test async interaction rules for callbacks.
-- [ ] Update the C interoperability guide with memory ownership, platform
+- [x] State and test async interaction rules for callbacks.
+- [x] Update the C interoperability guide with memory ownership, platform
   differences, crash risk, and migration from the 1.4 narrow bridge.
 
 **Exit criteria**
 
-- Unsupported signatures fail with actionable diagnostics rather than crashes
+- [x] Unsupported signatures fail with actionable diagnostics rather than crashes
   where detection is possible.
-- The guide documents memory ownership, platform differences, and crash risk.
-- Every supported platform runs the FFI v2 test matrix.
-- Async interaction rules are stated and tested for callbacks.
+- [x] The guide documents memory ownership, platform differences, and crash risk.
+- [x] Every supported platform runs the FFI v2 test matrix.
+- [x] Async interaction rules are stated and tested for callbacks.
 
 ## Milestone 5b - Broad C ABI and native hot paths
 

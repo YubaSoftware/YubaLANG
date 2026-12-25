@@ -26,8 +26,9 @@ convert limit to float
 ```
 
 Built-in types: `int`, `float`, `string`, `bool`, `list`, `dict`, `set`,
-`tuple`, `bytes`, `bytearray`, `iterator`, `file`, and `none`. Annotations also
-support unions such as `int | none` and generics such as `list[int]`.
+`tuple`, `bytes`, `bytearray`, `pointer`, `iterator`, `file`, and `none`.
+Annotations also support unions such as `int | none` and generics such as
+`list[int]`.
 
 ## Expressions
 
@@ -122,6 +123,26 @@ endtry
 
 Use `assert <boolean> [message]` for assertions. Typed errors are created with
 `error <kind> <message> <dict_destination> [cause]`.
+
+## Native C interface
+
+`ffi call` uses FFI v2 descriptors; descriptors are single whitespace-free
+tokens such as `i32`, `cstring`, `borrow<ptr<i32>>`, `mut<ptr<struct<Point>>>`,
+`owned<ptr<void>>`, `out<i64>`, `array<u8,4>`, `struct<Point>`, and
+`callback<i32(i32)>`.
+
+```text
+ffi call <library> <symbol> <return-type> [<argument-type> <value> ...] [-> <destination>] [calling=cdecl] [error <kind> <comparison> <code>]
+ffi abi <library> <symbol> <return-type> [<argument-type> ...] [-> <dict-destination>] [calling=cdecl]
+```
+
+Use `borrow<ptr<T>>` for read-only pointers, `mut<ptr<T>>` for writeback
+pointers, and `owned<ptr<T>>` for ownership transfer and returned `pointer`
+handles. `cstring` carries UTF-8 strings, `out<T>` writes back scalar/struct/
+array output, and `struct<RecordName>` maps `int`/`float`/`bool` record fields to
+`i64`/`f64`/`bool`. Callbacks run only synchronously on the calling thread;
+escaped or wrong-thread callbacks, and callbacks in async code, raise
+`ffi-error`. See the [C ABI guide](c-abi.md).
 
 ## Documentation comments
 

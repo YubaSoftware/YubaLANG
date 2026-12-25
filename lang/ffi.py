@@ -32,7 +32,6 @@ from .ffi_types import (
     format_descriptor,
     parse_abi_signature,
     parse_call_signature,
-    validate_calling_convention,
 )
 from .runtime import FfiPointer, LambdaValue, RecordValue, Runtime
 from .string_builtins import resolve
@@ -239,23 +238,6 @@ def _yubalang_scalar_type(name: str) -> str:
     return "int"
 
 
-def _yubalang_return_type(descriptor: Descriptor) -> str | None:
-    if isinstance(descriptor, Void):
-        return None
-    if isinstance(descriptor, Scalar):
-        return _yubalang_scalar_type(descriptor.name)
-    if isinstance(descriptor, CString):
-        return "string"
-    if isinstance(descriptor, Struct):
-        return descriptor.name
-    if isinstance(descriptor, Ownership):
-        return "pointer"
-    raise ValueError(
-        f"C return type '{format_descriptor(descriptor)}' has no YubaLANG "
-        "destination type."
-    )
-
-
 def _struct_layout(
     runtime: Runtime,
     name: str,
@@ -393,7 +375,6 @@ def _ctypes_to_record(
     c_value: Any,
     runtime: Runtime,
 ) -> RecordValue:
-    del runtime
     fields: dict[str, Any] = {}
     for field_name, descriptor, _ctype, nested in layout.fields:
         raw = getattr(c_value, field_name)
@@ -1309,11 +1290,13 @@ def _collect_layouts(
     found: dict[str, _StructLayout],
 ) -> None:
     if isinstance(descriptor, Struct):
-        layout = _struct_layout(runtime, descriptor.name)
-        found.setdefault(descriptor.name, layout)
-        for _field, _field_desc, _ctype, nested in layout.fields:
-            if nested is not None:
-                found.setdefault(nested.name, nested)
+        def add(layout: _StructLayout) -> None:
+            found.setdefault(layout.name, layout)
+            for _field, _field_desc, _ctype, nested in layout.fields:
+                if nested is not None:
+                    add(nested)
+
+        add(_struct_layout(runtime, descriptor.name))
         return
     if isinstance(descriptor, (Pointer, Ownership, Out)):
         _collect_layouts(descriptor.target, runtime, found)
@@ -1333,53 +1316,10 @@ def _execute_abi(
     source_name: str,
 ) -> None:
     _validate_host_abi()
-    return_token = parts[4]
-    try:
-        return_descriptor = parse_descriptor(return_token)
-    except DescriptorSyntaxError as error:
-        raise ValueError(f"Invalid C return type: {error}") from error
-    validate_return_descriptor(return_descriptor)
-
-    arguments: list[Descriptor] = []
-    destination: str | None = None
-    calling: str | None = None
-    index = 5
-    while index < len(parts):
-        token = parts[index]
-        if token == "->":
-            if destination is not None:
-                raise SyntaxError(
-                    "FFI ABI validation may have only one destination."
-                )
-            if index + 1 >= len(parts):
-                raise SyntaxError(
-                    "FFI ABI validation destination must follow '->'."
-                )
-            destination = parts[index + 1]
-            index += 2
-            continue
-        if token.startswith("calling="):
-            if calling is not None:
-                raise SyntaxError(
-                    "FFI ABI validation specifies calling convention more "
-                    "than once."
-                )
-            calling = token.split("=", 1)[1]
-            index += 1
-            continue
-        try:
-            descriptor = parse_descriptor(token)
-        except DescriptorSyntaxError as error:
-            raise ValueError(
-                f"Invalid C argument type '{token}': {error}"
-            ) from error
-        validate_argument_descriptor(descriptor)
-        arguments.append(descriptor)
-        index += 1
-
-    convention = _validate_calling_convention(
-        calling if calling is not None else ""
-    )
+    signature: FfiAbiSignature = parse_abi_signature(parts)
+    return_descriptor = signature.return_descriptor
+    arguments = list(signature.arguments)
+    destination = signature.destination
     if destination is not None:
         target = runtime.require_var(destination)
         if target["type"] != "dict":
@@ -1393,10 +1333,10 @@ def _execute_abi(
     for descriptor in arguments:
         _collect_layouts(descriptor, runtime, layouts)
 
-    library_name = _require_library_name(parts[2], runtime)
+    library_name = _require_library_name(signature.library_token, runtime)
     library_path = _library_path(library_name, source_name)
     library = _load_library(library_path, runtime)
-    symbol = parts[3]
+    symbol = signature.symbol
     function = _find_symbol(library, library_path, symbol)
     try:
         function.argtypes = [
@@ -1413,7 +1353,7 @@ def _execute_abi(
         "machine": platform.machine(),
         "pointer_bits": ctypes.sizeof(ctypes.c_void_p) * 8,
         "endianness": sys.byteorder,
-        "calling_convention": convention,
+        "calling_convention": signature.calling_convention,
         "valid": True,
         "library": str(library_path),
         "symbol": symbol,
@@ -1432,7 +1372,11 @@ def _execute_abi(
 
 def execute_ffi(parts: list[str], runtime: Runtime, source_name: str) -> None:
     if len(parts) < 5 or parts[1] not in ("call", "abi"):
-        raise SyntaxError(f"{_CALL_USAGE} Or: {_ABI_USAGE}")
+        raise SyntaxError(f"{CALL_USAGE} Or: {ABI_USAGE}")
+    violation = runtime.ffi_callback_violation
+    if violation is not None:
+        runtime.ffi_callback_violation = None
+        raise violation
     if parts[1] == "call":
         _execute_call(parts, runtime, source_name)
         return

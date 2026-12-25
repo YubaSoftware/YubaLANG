@@ -7,15 +7,17 @@ specification; consult the [1.3 to 1.4 migration notes](releases/1.4-migration.m
 when updating code from 1.3. YubaLANG 1.4 is complete. The active 1.5 checklist
 is [todo.md](../todo.md), the 1.5 narrative plan is the
 [1.5 roadmap](roadmap/1.5.md), and the following releases are in the
-[1.6+ roadmap](roadmap/1.6.md). Milestones 1 through 4 are complete; see the
+[1.6+ roadmap](roadmap/1.6.md). Milestones 1 through 5 are complete; see the
 [1.5 interpreter-speed report](tools/performance.md#15-interpreter-speed-report),
 the [1.5 bytecode-engine report](tools/performance.md#15-bytecode-engine-report),
 the [profiling guide](tools/profiling.md), the
-[bytecode engine and cache guide](tools/bytecode.md), and the
+[bytecode engine and cache guide](tools/bytecode.md), the
 [standard library](features/standard-library.md#asynchronous-standard-library-apis)
 plus the [master reference](master-reference.md#async-functions-tasks-and-await)
 for deterministic concurrency, async I/O APIs, test paths, and 1.4 migration
-notes.
+notes, and the [C ABI guide](features/c-abi.md) for FFI v2 descriptors,
+ownership, callbacks, error mapping, ABI validation, and migration from the
+1.4 narrow bridge.
 
 Supporting documents are grouped into `guides/`, `features/`, `projects/`,
 `tools/`, `setup/`, and `releases/`. The versioned language reference and

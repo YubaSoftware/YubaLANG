@@ -147,8 +147,13 @@ _HOVER: dict[str, str] = {
     "format": "**`format <value> <format_spec> <string_destination>`** formats a value.",
     "ffi": (
         "**`ffi call <library> <symbol> <return-type> [<argument-type> <value> ...] "
-        "[-> <destination>]`** calls a local C ABI function using fixed-width "
-        "integer, double, and boolean values."
+        "[-> <destination>] [calling=cdecl] [error <kind> <comparison> <code>]`** "
+        "calls a local C ABI function using FFI v2 descriptors: scalars, "
+        "`cstring`, `borrow<ptr<T>>`/`mut<ptr<T>>`/`owned<ptr<T>>`, `out<T>`, "
+        "`array<T,N>`, `struct<RecordName>`, and `callback<ret(args)>`. "
+        "**`ffi abi <library> <symbol> <return-type> [<argument-type> ...] "
+        "[-> <dict-destination>] [calling=cdecl]`** validates a native signature "
+        "against the host platform and records struct layouts."
     ),
     "getattr": "**`getattr <variable> <attribute> <destination>`** reads an attribute.",
     "hasattr": "**`hasattr <variable> <attribute> <bool_destination>`** checks an attribute.",

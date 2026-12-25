@@ -566,7 +566,7 @@ def _parse_error_mapping(parts: list[str], index: int) -> tuple[FfiErrorMapping,
     if comparison not in _ERROR_COMPARISONS:
         raise ValueError(
             f"Unsupported FFI error comparison '{comparison}'. "
-            "Use =, !=, <, <=, >, or >=."
+            "Use =, ==, !=, <, <=, >, or >=."
         )
     try:
         code = int(code_token, 0)
