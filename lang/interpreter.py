@@ -274,6 +274,15 @@ def _invoke_function_impl(
     function = runtime.get_function(resolved_name)
     if function is None:
         raise ValueError(f"Function '{name}' is not defined.")
+    if runtime.coverage is not None:
+        record_function = getattr(runtime.coverage, "record_function", None)
+        if record_function is not None:
+            local_name = resolved_name
+            if function.namespace and local_name.startswith(
+                f"{function.namespace}."
+            ):
+                local_name = local_name[len(function.namespace) + 1:]
+            record_function(function.source_name, local_name)
     generic_bindings: dict[str, str] = {}
     has_generics = bool(function.type_parameters)
     if has_generics:

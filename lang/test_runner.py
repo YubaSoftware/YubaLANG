@@ -24,7 +24,9 @@ from .coverage import (
     display_path,
     read_coverage,
     read_coverage_branches,
+    read_coverage_functions,
     summarize_coverage,
+    write_coverage_html,
 )
 from .in_language_tests import has_tests, run_in_language_tests
 
@@ -43,6 +45,7 @@ class CaseResult:
     actual: str = ""
     coverage: dict[str, dict[int, int]] = field(default_factory=dict)
     branches: dict[str, set[int]] = field(default_factory=dict)
+    functions: dict[str, dict[str, int]] = field(default_factory=dict)
 
 
 def _interpreter_command(program: Path) -> list[str]:
@@ -173,6 +176,7 @@ def _run_output_case(
     coverage_path: str | None = None
     coverage_hits: dict[str, dict[int, int]] = {}
     coverage_branches: dict[str, set[int]] = {}
+    coverage_functions: dict[str, dict[str, int]] = {}
     environment = {
         **os.environ,
         "PYTHONIOENCODING": "utf-8",
@@ -203,6 +207,7 @@ def _run_output_case(
         if coverage_path is not None:
             coverage_hits = read_coverage(coverage_path)
             coverage_branches = read_coverage_branches(coverage_path)
+            coverage_functions = read_coverage_functions(coverage_path)
     except (OSError, UnicodeError) as error:
         return CaseResult(name, "ERROR", str(error))
     except subprocess.TimeoutExpired as error:
@@ -228,7 +233,8 @@ def _run_output_case(
         if not detail:
             detail = f"interpreter exited with status {result.returncode}"
         return CaseResult(
-            name, "ERROR", detail, expected, actual, coverage_hits, coverage_branches
+            name, "ERROR", detail, expected, actual, coverage_hits,
+            coverage_branches, coverage_functions,
         )
     if actual != expected:
         return CaseResult(
@@ -239,9 +245,11 @@ def _run_output_case(
             actual,
             coverage_hits,
             coverage_branches,
+            coverage_functions,
         )
     return CaseResult(
-        name, "PASS", "", expected, actual, coverage_hits, coverage_branches
+        name, "PASS", "", expected, actual, coverage_hits,
+        coverage_branches, coverage_functions,
     )
 
 
@@ -266,7 +274,8 @@ def _run_in_language_case(
                 "",
                 result.output,
                 result.coverage,
-                {},
+                result.branches,
+                result.functions,
             )
         )
     return cases
@@ -286,6 +295,15 @@ def _merge_branches(
 ) -> None:
     for source_name, lines in source.items():
         target.setdefault(source_name, set()).update(lines)
+
+
+def _merge_functions(
+    target: dict[str, dict[str, int]], source: dict[str, dict[str, int]]
+) -> None:
+    for source_name, file_functions in source.items():
+        merged = target.setdefault(source_name, {})
+        for function_name, hit_count in file_functions.items():
+            merged[function_name] = merged.get(function_name, 0) + hit_count
 
 
 def _junit_xml(cases: list[CaseResult], elapsed: float) -> str:
@@ -359,10 +377,11 @@ def run_tests(
     junit_path: str | None = None,
     min_coverage: float | None = None,
     debug_events: str | None = None,
+    coverage_html: str | None = None,
 ) -> int:
     """Run all tests under a directory, or one test file."""
     path = path.resolve()
-    if min_coverage is not None:
+    if min_coverage is not None or coverage_html is not None:
         coverage = True
 
     if path.is_file() and path.suffix == ".yl":
@@ -410,6 +429,7 @@ def run_tests(
     pending: list[tuple[int, Path]] = []
     coverage_hits: dict[str, dict[int, int]] = {}
     coverage_branches: dict[str, set[int]] = {}
+    coverage_functions: dict[str, dict[str, int]] = {}
 
     for index, program in enumerate(programs):
         source = sources[program]
@@ -450,7 +470,7 @@ def run_tests(
                 result = CaseResult(
                     program.name, "ERROR", teardown_error,
                     result.expected, result.actual,
-                    result.coverage, result.branches,
+                    result.coverage, result.branches, result.functions,
                 )
         return index, result
 
@@ -469,6 +489,7 @@ def run_tests(
             cases.append(case)
             _merge_coverage(coverage_hits, case.coverage)
             _merge_branches(coverage_branches, case.branches)
+            _merge_functions(coverage_functions, case.functions)
 
     counts = {"PASS": 0, "FAIL": 0, "ERROR": 0}
     for case in cases:
@@ -476,7 +497,10 @@ def run_tests(
 
     elapsed = time.perf_counter() - started
     summary = (
-        summarize_coverage(coverage_hits, programs, root, coverage_branches)
+        summarize_coverage(
+            coverage_hits, programs, root, coverage_branches,
+            coverage_functions,
+        )
         if coverage else None
     )
 
@@ -530,6 +554,12 @@ def run_tests(
                     f"Branches: {branches['percent']:.1f}% "
                     f"({branches['covered']}/{branches['total']} branches)"
                 )
+            functions = summary.get("functions", {})
+            if functions.get("total"):
+                print(
+                    f"Functions: {functions['percent']:.1f}% "
+                    f"({functions['covered']}/{functions['total']} functions)"
+                )
             for file_report in summary["files"]:
                 line = (
                     f"  {file_report['path']}: "
@@ -542,6 +572,12 @@ def run_tests(
                         f", branches {branch_report['percent']:.1f}% "
                         f"({branch_report['covered']}/{branch_report['total']})"
                     )
+                function_report = file_report.get("functions", {})
+                if function_report.get("total"):
+                    line += (
+                        f", functions {function_report['percent']:.1f}% "
+                        f"({function_report['covered']}/{function_report['total']})"
+                    )
                 print(line)
 
     if junit_path:
@@ -551,6 +587,20 @@ def run_tests(
             destination.write_text(_junit_xml(cases, elapsed), encoding="utf-8")
         except OSError as error:
             print(f"test: cannot write JUnit report: {error}", file=sys.stderr)
+            return 1
+
+    if coverage_html and summary is not None:
+        try:
+            write_coverage_html(
+                coverage_html,
+                summary,
+                coverage_hits,
+                root,
+                coverage_branches,
+                coverage_functions,
+            )
+        except OSError as error:
+            print(f"test: cannot write HTML coverage report: {error}", file=sys.stderr)
             return 1
 
     failed = bool(counts["FAIL"] or counts["ERROR"])

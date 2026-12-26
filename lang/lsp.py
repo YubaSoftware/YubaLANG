@@ -31,6 +31,8 @@ _COMMANDS = {
     "error", "async", "spawn", "cancel", "channel", "task", "deadline",
     "select", "timeout",
     "wait", "zip", "enum", "match", "case", "endmatch",
+    "defer", "enddefer", "endmethod", "endconstructor", "endtest",
+    "test", "expect",
 }
 _ARITY: dict[str, tuple[int, ...]] = {
     "all": (3,), "any": (3,), "ascii": (3,), "bool": (3,),
@@ -265,6 +267,20 @@ def _diagnostic(
     }
 
 
+def _diagnostic_sort_key(item: dict[str, Any]) -> tuple[Any, ...]:
+    start = item.get("range", {}).get("start", {})
+    end = item.get("range", {}).get("end", {})
+    return (
+        start.get("line", 0),
+        start.get("character", 0),
+        end.get("line", 0),
+        end.get("character", 0),
+        item.get("severity", 0),
+        item.get("code", ""),
+        item.get("message", ""),
+    )
+
+
 def analyze_document(source: str, strict: bool = False) -> list[dict[str, Any]]:
     """Return static syntax diagnostics without executing the document."""
     lines = source.splitlines()
@@ -351,6 +367,16 @@ def analyze_document(source: str, strict: bool = False) -> list[dict[str, Any]]:
                 error = "Usage: finally"
         elif command == "throw" and len(parts) != 2:
             error = "Usage: throw <value>"
+        elif command == "defer":
+            if len(parts) == 1:
+                blocks.append(("defer", line_number))
+            elif len(parts) != 3 or parts[1] != "close":
+                error = "Usage: defer [close <resource-variable>]"
+        elif command == "test":
+            if len(parts) < 2:
+                error = "Usage: test <name>"
+            else:
+                blocks.append(("test", line_number))
         elif command == "error" and len(parts) not in (4, 5):
             error = (
                 "Usage: error <kind> <message> <dict_destination> [cause]"
@@ -444,13 +470,20 @@ def analyze_document(source: str, strict: bool = False) -> list[dict[str, Any]]:
                 error = "Unexpected 'endmatch' without an open match block."
             else:
                 blocks.pop()
-        elif command in ("elseif", "else", "endif", "endfunc", "endloop", "endtry"):
+        elif command in (
+            "elseif", "else", "endif", "endfunc", "endloop", "endtry",
+            "enddefer", "endmethod", "endconstructor", "endtest",
+        ):
             if command == "else" and blocks and blocks[-1][0] == "match":
                 if len(parts) != 1:
                     error = "'else' does not take arguments."
             else:
-                expected = {"elseif": "if", "else": "if", "endif": "if",
-                            "endfunc": "func", "endloop": "loop", "endtry": "try"}[command]
+                expected = {
+                    "elseif": "if", "else": "if", "endif": "if",
+                    "endfunc": "func", "endloop": "loop", "endtry": "try",
+                    "enddefer": "defer", "endmethod": "method",
+                    "endconstructor": "constructor", "endtest": "test",
+                }[command]
                 if len(parts) != 1 and command != "elseif":
                     error = f"'{command}' does not take arguments."
                 elif command == "elseif" and len(parts) < 2:
@@ -462,7 +495,10 @@ def analyze_document(source: str, strict: bool = False) -> list[dict[str, Any]]:
                         error = str(expression_error)
                 elif not blocks or blocks[-1][0] != expected:
                     error = f"Unexpected '{command}' without an open {expected} block."
-                elif command in ("endif", "endfunc", "endloop", "endtry"):
+                elif command in (
+                    "endif", "endfunc", "endloop", "endtry",
+                    "enddefer", "endmethod", "endconstructor", "endtest",
+                ):
                     blocks.pop()
         elif command not in _COMMANDS:
             code = "unknown-command"
@@ -560,11 +596,22 @@ def analyze_document(source: str, strict: bool = False) -> list[dict[str, Any]]:
             ):
                 error = "Invalid file operation or arguments."
         elif command == "record":
-            if len(parts) < 3 or parts[1] not in ("define", "create"):
+            if len(parts) < 3 or parts[1] not in (
+                "define", "create", "method", "constructor"
+            ):
                 error = (
                     "Usage: record define <name> <field>:<type>[=<default>]... or "
                     "record create <type> <variable> <field-value>..."
                 )
+            elif parts[1] in ("method", "constructor"):
+                if parts[1] == "method" and len(parts) < 4:
+                    error = "Usage: record method <Type> <name> [parameters]"
+                elif parts[1] == "constructor" and len(parts) < 4:
+                    error = "Usage: record constructor <Type> [parameters]"
+                elif parts[2] not in record_types:
+                    error = f"Unknown record type: {parts[2]}"
+                else:
+                    blocks.append((parts[1], line_number))
             elif parts[1] == "define" and len(parts) < 4:
                 error = "A record must define at least one field."
             elif parts[1] == "define":
@@ -677,7 +724,7 @@ def analyze_document(source: str, strict: bool = False) -> list[dict[str, Any]]:
                 severity,
             )
         )
-    diagnostics.sort(key=lambda item: item["range"]["start"]["line"])
+    diagnostics.sort(key=_diagnostic_sort_key)
     return diagnostics
 
 
@@ -1037,6 +1084,7 @@ _SEMANTIC_TOKEN_TYPES = [
 _KEYWORDS = _COMMANDS | {
     "and", "or", "not", "in", "as", "true", "false", "none",
     "endfunc", "endif", "endloop", "endtry", "endmatch", "endtest",
+    "enddefer", "endmethod", "endconstructor",
     "await", "private",
     "else", "elseif", "finally", "test", "expect",
 }
@@ -1119,7 +1167,18 @@ def _folding_ranges(source: str) -> list[dict[str, Any]]:
             stack.append((line_number, command))
         elif is_function:
             stack.append((line_number, "func"))
-        elif command in ("endif", "endloop", "endtry", "endmatch", "endfunc"):
+        elif command == "defer" and len(parts) == 1:
+            stack.append((line_number, "defer"))
+        elif command == "test" and len(parts) >= 2:
+            stack.append((line_number, "test"))
+        elif command == "record" and len(parts) >= 4 and parts[1] in (
+            "method", "constructor"
+        ):
+            stack.append((line_number, parts[1]))
+        elif command in (
+            "endif", "endloop", "endtry", "endmatch", "endfunc",
+            "enddefer", "endtest", "endmethod", "endconstructor",
+        ):
             if stack:
                 start, _ = stack.pop()
                 if line_number - start > 1:
@@ -1424,6 +1483,13 @@ class LanguageServer:
                     "documentHighlightProvider": True,
                     "inlayHintProvider": True,
                     "callHierarchyProvider": True,
+                    "experimental": {
+                        "testExplorer": {
+                            "supported": True,
+                            "listTests": "yubalang/listTests",
+                            "runTests": "yubalang/runTests",
+                        },
+                    },
                     "workspace": {
                         "workspaceFolders": {
                             "supported": True,
@@ -2054,6 +2120,10 @@ class LanguageServer:
                             "range": location["range"], "newText": new_name,
                         })
                     result = {"changes": edits}
+        elif method == "yubalang/listTests":
+            result = {"tests": self._list_tests(params)}
+        elif method == "yubalang/runTests":
+            result = self._run_tests(params)
         elif method == "textDocument/documentSymbol":
             uri = params["textDocument"]["uri"]
             result = _document_symbols(self.documents.get(uri, ""), uri)
@@ -2240,21 +2310,111 @@ class LanguageServer:
         )
         return response, notifications
 
-    @staticmethod
-    def _publish(uri: str, text: str) -> dict[str, Any]:
+    def _document_for_request(
+        self, params: dict[str, Any]
+    ) -> tuple[str, str, str] | None:
+        document = params.get("textDocument")
+        uri = (
+            document.get("uri") if isinstance(document, dict)
+            else params.get("uri")
+        )
+        if not isinstance(uri, str) or not uri:
+            return None
+        source = self.documents.get(uri)
+        path = _file_path(uri)
+        source_name = str(path) if path is not None else uri
+        if source is None:
+            if path is None:
+                return None
+            try:
+                source = path.read_text(encoding="utf-8-sig")
+            except (OSError, UnicodeError):
+                return None
+        return uri, source, source_name
+
+    def _list_tests(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+        from .in_language_tests import split_tests
+
+        requested = self._document_for_request(params)
+        if requested is not None:
+            documents = {requested[0]: requested[1]}
+        else:
+            documents = self._indexed_documents()
+        tests: list[dict[str, Any]] = []
+        for uri, source in sorted(documents.items()):
+            try:
+                _, blocks = split_tests(source)
+            except SyntaxError as error:
+                return [{
+                    "name": "<parse>",
+                    "uri": uri,
+                    "line": 1,
+                    "error": str(error),
+                }]
+            for block in blocks:
+                tests.append({
+                    "name": block.name,
+                    "uri": uri,
+                    "line": block.line,
+                })
+        tests.sort(key=lambda item: (item["uri"], item["line"], item["name"]))
+        return tests
+
+    def _run_tests(self, params: dict[str, Any]) -> dict[str, Any]:
+        from .in_language_tests import run_in_language_tests
+
+        requested = self._document_for_request(params)
+        if requested is None:
+            return {
+                "tests": [],
+                "counts": {"PASS": 0, "FAIL": 0, "ERROR": 0},
+                "error": "yubalang/runTests requires a document uri",
+            }
+        uri, source, source_name = requested
+        filter_pattern = params.get("filter")
+        if not isinstance(filter_pattern, str):
+            filter_pattern = None
+        timeout = params.get("timeout")
+        if timeout is not None:
+            try:
+                timeout = float(timeout)
+            except (TypeError, ValueError):
+                timeout = None
+        results = run_in_language_tests(
+            source,
+            source_name,
+            filter_pattern,
+            bool(params.get("coverage", False)),
+            None,
+            timeout,
+        )
+        counts = {"PASS": 0, "FAIL": 0, "ERROR": 0}
+        tests = []
+        for result in results:
+            counts[result.status] = counts.get(result.status, 0) + 1
+            tests.append({
+                "name": result.name,
+                "uri": uri,
+                "line": result.line,
+                "status": result.status,
+                "detail": result.detail,
+                "output": result.output,
+            })
+        return {"tests": tests, "counts": counts}
+
+    def _publish(self, uri: str, text: str) -> dict[str, Any]:
         diagnostics = analyze_document(text)
         _, import_diagnostics = _project_modules(uri, text)
         diagnostics.extend(import_diagnostics)
-        diagnostics.sort(
-            key=lambda item: (
-                item["range"]["start"]["line"],
-                item["range"]["start"]["character"],
-            )
-        )
+        diagnostics.sort(key=_diagnostic_sort_key)
+        params: dict[str, Any] = {"uri": uri, "diagnostics": diagnostics}
+        version = self.document_versions.get(uri)
+        if version is not None:
+            params["version"] = version
         return {
             "jsonrpc": "2.0",
             "method": "textDocument/publishDiagnostics",
-            "params": {"uri": uri, "diagnostics": diagnostics},
+            "params": params,
         }
 
 

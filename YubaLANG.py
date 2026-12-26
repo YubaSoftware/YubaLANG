@@ -550,6 +550,7 @@ def main():
         arguments = sys.argv[2:]
         breakpoints: list[str] = []
         positional: list[str] = []
+        dap_mode = False
         while arguments:
             argument = arguments.pop(0)
             if argument in ("--break", "-b"):
@@ -557,14 +558,37 @@ def main():
                     print("debug: --break requires [file:]line", file=sys.stderr)
                     sys.exit(2)
                 breakpoints.append(arguments.pop(0))
+            elif argument == "--dap":
+                dap_mode = True
             elif argument.startswith("-"):
                 print(f"debug: unknown option: {argument}", file=sys.stderr)
                 sys.exit(2)
             else:
                 positional.append(argument)
+        if dap_mode:
+            if len(positional) > 1:
+                print(
+                    "Usage: py YubaLANG.py debug --dap [--break [file:]line]... "
+                    "[file.yl]",
+                    file=sys.stderr,
+                )
+                sys.exit(2)
+            if breakpoints:
+                print(
+                    "debug: --break is supplied by the DAP client in --dap mode",
+                    file=sys.stderr,
+                )
+                sys.exit(2)
+            from lang.dap import serve as serve_dap
+
+            serve_dap(
+                default_program=positional[0] if positional else None,
+                engine=engine_override,
+            )
+            return
         if len(positional) != 1:
             print(
-                "Usage: py YubaLANG.py debug [--break [file:]line]... <file.yl>",
+                "Usage: py YubaLANG.py debug [--dap] [--break [file:]line]... <file.yl>",
                 file=sys.stderr,
             )
             sys.exit(2)
@@ -717,7 +741,7 @@ def main():
             "profile [--json] [--trace] [--output PATH] <file.yl> | "
             "check [--strict] [--deny-warnings] [--json] <file.yl> | "
             "explain <diagnostic-code> | "
-            "debug [--break [file:]line]... <file.yl> | "
+            "debug [--dap] [--break [file:]line]... <file.yl> | "
             "fmt [--check|--write] <file.yl|directory>... | "
             "test [--filter PATTERN] [--json] [--coverage] [test-file.yl|test-directory] | "
             "package <init|add|remove|install|update|list|check>"

@@ -1170,6 +1170,7 @@ def _create_record(parts: list[str], runtime: Runtime) -> None:
             record_value,
             definition.constructor,
             constructor_arguments,
+            f"{record_value.record_type}.__init__",
         )
 
 

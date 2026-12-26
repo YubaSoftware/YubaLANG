@@ -189,7 +189,15 @@ def _invoke_record_method(
     receiver: RecordValue,
     method: UserFunction,
     arguments: tuple[Any, ...],
+    function_name: str | None = None,
 ) -> Any:
+    if runtime.coverage is not None:
+        record_function = getattr(runtime.coverage, "record_function", None)
+        if record_function is not None:
+            record_function(
+                method.source_name,
+                function_name or f"{receiver.record_type}.__init__",
+            )
     if len(arguments) > len(method.parameters) and method.variadic_parameter is None:
         raise TypeError(
             f"Record method expects {len(method.parameters)} argument(s), "
@@ -254,7 +262,8 @@ def _method(runtime: Runtime, receiver: Any, name: str) -> Callable[..., Any]:
         if definition is not None and name in definition.methods:
             method = definition.methods[name]
             return lambda *arguments: _invoke_record_method(
-                runtime, receiver, method, arguments
+                runtime, receiver, method, arguments,
+                f"{receiver.record_type}.{name}",
             )
         raise AttributeError(
             f"Record '{receiver.record_type}' has no method '{name}'."

@@ -30,6 +30,8 @@ class InLanguageTestResult:
     output: str = ""
     line: int = 0
     coverage: dict[str, dict[int, int]] = field(default_factory=dict)
+    branches: dict[str, set[int]] = field(default_factory=dict)
+    functions: dict[str, dict[str, int]] = field(default_factory=dict)
 
 
 def _command(line: str) -> list[str]:
@@ -266,10 +268,20 @@ def run_in_language_tests(
             )
         if runtime.coverage is not None:
             hits = getattr(runtime.coverage, "hits", {})
+            branches = getattr(runtime.coverage, "branches", {})
+            functions = getattr(runtime.coverage, "functions", {})
             for result in results:
                 result.coverage = {
                     name: dict(file_hits)
                     for name, file_hits in hits.items()
+                }
+                result.branches = {
+                    name: set(lines)
+                    for name, lines in branches.items()
+                }
+                result.functions = {
+                    name: dict(function_counts)
+                    for name, function_counts in functions.items()
                 }
         return results
     finally:

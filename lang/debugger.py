@@ -329,6 +329,18 @@ class Debugger:
             self._event_sink(event)
         self._on_stop(event)
 
+    @staticmethod
+    def _same_source(breakpoint_source: str, source_name: str) -> bool:
+        if breakpoint_source == source_name:
+            return True
+        try:
+            return (
+                Path(breakpoint_source).resolve()
+                == Path(source_name).resolve()
+            )
+        except OSError:
+            return False
+
     def on_line(
         self, runtime: Runtime, source_name: str, line_number: int
     ) -> None:
@@ -338,7 +350,9 @@ class Debugger:
             breakpoint_source, breakpoint_line = key
             if breakpoint_line != line_number:
                 continue
-            if breakpoint_source is not None and breakpoint_source != source_name:
+            if breakpoint_source is not None and not self._same_source(
+                breakpoint_source, source_name
+            ):
                 continue
             if condition:
                 try:
