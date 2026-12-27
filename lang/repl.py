@@ -273,6 +273,16 @@ def run_repl(
             elif command == "func" and len(parts) >= 3 and parts[1:3] == ["private", "define"]:
                 expected_closers.append(_OPEN_BLOCKS["func"])
             elif (
+                command == "async"
+                and len(parts) >= 3
+                and parts[1] == "func"
+                and (
+                    parts[2] == "define"
+                    or (len(parts) >= 4 and parts[2:4] == ["private", "define"])
+                )
+            ):
+                expected_closers.append(_OPEN_BLOCKS["func"])
+            elif (
                 command == "record"
                 and len(parts) >= 2
                 and parts[1] == "method"

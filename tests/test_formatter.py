@@ -1,5 +1,6 @@
 import contextlib
 import io
+import os
 import subprocess
 import sys
 import tempfile
@@ -7,12 +8,13 @@ import unittest
 from pathlib import Path
 
 from lang.formatter import FormatError, format_source
-from lang.interpreter import execute_lines
+from lang.interpreter import execute_lines, run_file
 from lang.runtime import Runtime
 from lang.syntax import parse_program
 
 
 FIXTURES = Path(__file__).parent / "formatter"
+EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 
 
 class FormatterTests(unittest.TestCase):
@@ -125,6 +127,103 @@ class FormatterTests(unittest.TestCase):
         formatted = format_source(source)
         self.assertEqual(formatted, expected)
         self.assertEqual(format_source(formatted), formatted)
+
+    def test_formats_defer_method_constructor_and_test_blocks_idempotently(self):
+        source = (
+            "record define Person name:string\n"
+            "record constructor Person name:string\n"
+            "setattr self name name\n"
+            "endconstructor\n"
+            "record method Person greeting -> string\n"
+            "if self.name\n"
+            "return self.name\n"
+            "endif\n"
+            "endmethod\n"
+            "func define cleanup handle\n"
+            "defer close handle\n"
+            "defer\n"
+            "loop for 2\n"
+            'text output "done"\n'
+            "endloop\n"
+            "enddefer\n"
+            "endfunc\n"
+            "test addition works\n"
+            "expect add(2, 3) == 5\n"
+            "if true\n"
+            "assert true\n"
+            "endif\n"
+            "endtest\n"
+        )
+        expected = (
+            "record define Person name:string\n"
+            "record constructor Person name:string\n"
+            "    setattr self name name\n"
+            "endconstructor\n"
+            "record method Person greeting -> string\n"
+            "    if self.name\n"
+            "        return self.name\n"
+            "    endif\n"
+            "endmethod\n"
+            "func define cleanup handle\n"
+            "    defer close handle\n"
+            "    defer\n"
+            "        loop for 2\n"
+            '            text output "done"\n'
+            "        endloop\n"
+            "    enddefer\n"
+            "endfunc\n"
+            "test addition works\n"
+            "    expect add(2, 3) == 5\n"
+            "    if true\n"
+            "        assert true\n"
+            "    endif\n"
+            "endtest\n"
+        )
+        formatted = format_source(source)
+        self.assertEqual(formatted, expected)
+        self.assertEqual(format_source(formatted), formatted)
+        parse_program(formatted.splitlines(), source_name="formatted.yl")
+
+    def test_reports_unclosed_new_block_forms(self):
+        cases = (
+            ("defer\ntext output 'x'\n", r"line 1: missing enddefer"),
+            ("record method A run\nreturn 1\n", r"line 1: missing endmethod"),
+            ("record constructor A x\nreturn x\n", r"line 1: missing endconstructor"),
+            ("test example\nexpect true\n", r"line 1: missing endtest"),
+            ("endmethod\n", r"line 1: endmethod without a matching block"),
+        )
+        for source, pattern in cases:
+            with self.subTest(source=source), self.assertRaisesRegex(FormatError, pattern):
+                format_source(source)
+
+    def test_every_example_is_idempotent_and_preserves_output(self):
+        examples = sorted(EXAMPLES.glob("*.yl"))
+        self.assertGreaterEqual(len(examples), 14)
+        previous_directory = os.getcwd()
+        os.chdir(EXAMPLES)
+        try:
+            for example in examples:
+                source = example.read_text(encoding="utf-8")
+                with self.subTest(example=example.name):
+                    formatted = format_source(source)
+                    self.assertEqual(format_source(formatted), formatted)
+                    parse_program(formatted.splitlines(), source_name=example.name)
+                    if not example.with_suffix(".expected.txt").is_file():
+                        continue
+                    outputs = []
+                    for index, program in enumerate((source, formatted)):
+                        output = io.StringIO()
+                        formatted_path = EXAMPLES / f".fmt-check-{index}-{example.name}"
+                        formatted_path.write_text(program, encoding="utf-8")
+                        try:
+                            with contextlib.redirect_stdout(output):
+                                run_file(str(formatted_path), runtime=Runtime(engine="interpreter"))
+                        finally:
+                            formatted_path.unlink(missing_ok=True)
+                        outputs.append(output.getvalue())
+                    self.assertEqual(outputs[0], outputs[1])
+        finally:
+            os.chdir(previous_directory)
 
     def test_formats_expression_conditions_and_loop_blocks(self):
         self.assertEqual(

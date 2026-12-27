@@ -303,6 +303,53 @@ endtest
         self.assertIn("coverage", report["tests"][0])
         self.assertNotIn("coverage", json.loads(without_coverage.stdout))
 
+    def test_function_coverage_and_html_reports(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / "functions.yl").write_text(
+                "func define used\n"
+                '    text output "hit"\n'
+                "endfunc\n"
+                "func define unused\n"
+                '    text output "miss"\n'
+                "endfunc\n"
+                "func call used\n",
+                encoding="utf-8",
+            )
+            (folder / "functions.expected.txt").write_text("hit\n", encoding="utf-8")
+            html_directory = folder / "coverage-html"
+            result = run_cli(
+                "test",
+                "--coverage",
+                "--coverage-html",
+                str(html_directory),
+                folder,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("Functions: 50.0% (1/2 functions)", result.stdout)
+            self.assertIn("functions 50.0% (1/2)", result.stdout)
+            index = (html_directory / "index.html").read_text(encoding="utf-8")
+            self.assertIn("functions_yl.html", index)
+            page = (html_directory / "functions_yl.html").read_text(encoding="utf-8")
+            self.assertIn("unused", page)
+            self.assertIn("used", page)
+
+    def test_coverage_html_equals_syntax_and_missing_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / "case.yl").write_text('text output "ok"\n', encoding="utf-8")
+            (folder / "case.expected.txt").write_text("ok\n", encoding="utf-8")
+            report = folder / "report"
+            result = run_cli(
+                "test", f"--coverage-html={report}", folder
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue((report / "index.html").is_file())
+            missing = run_cli("test", "--coverage-html")
+            self.assertEqual(missing.returncode, 2)
+            self.assertIn("--coverage-html requires a path", missing.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

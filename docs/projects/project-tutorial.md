@@ -1,10 +1,10 @@
 # Multi-module project tutorial
 
 This tutorial builds and tests a project with a local package dependency, then
-adds a registry dependency through YubaPKG. YubaLANG 1.4 accepts manifests
-targeting runtime 1.2, 1.3, or 1.4 and reads lockfile formats 1, 2, and 3.
-YubaPKG accepts those manifest versions and writes format 3, which YubaLANG 1.4
-can read offline.
+adds a registry dependency through YubaPKG. YubaLANG 1.5 accepts manifests
+targeting runtime 1.2, 1.3, 1.4, or 1.5 and reads lockfile formats 1, 2, and 3.
+YubaPKG writes format 3, which YubaLANG 1.5 can read offline, and keeps
+ownership of registry resolution and installation.
 
 ## Create the library and app
 
@@ -15,10 +15,14 @@ YubaLANG package init hello_library
 YubaLANG package init hello_app
 ```
 
-YubaLANG 1.4 creates manifests targeting runtime 1.4. Manifests targeting
-runtime 1.2 or 1.3 are also accepted. A manifest may declare
+YubaLANG 1.5 creates manifests targeting runtime 1.5. Manifests targeting
+runtime 1.2, 1.3, or 1.4 are also accepted. A manifest may declare
 `"features": ["generics", "record-methods", "generators", "defer"]`, and
-`"yubalang": ">=1.4 <2.0"` is accepted as a runtime compatibility range.
+`"yubalang": ">=1.4 <2.0"` or `">=1.5"` is accepted as a runtime compatibility
+range. Manifest-backed projects must declare `"async"` before using async
+syntax or async APIs and `"ffi-v2"` before using `std.c` or FFI v2
+descriptors/forms; standalone `.yl` files are not gated. See
+[manifest features](package-manager.md#manifest-features).
 
 Replace `hello_library/main.yl` with:
 

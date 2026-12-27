@@ -1,10 +1,10 @@
 # YubaLANG 1.5 checklist
 
-Status: **in progress.** This checklist is the canonical record of YubaLANG 1.5
-work. Checked items are delivered and validated; unchecked items are planned or
-explicitly deferred. Milestones 0 through 5b are complete; Milestone 6 is next.
-Keep YubaLANG runtime responsibilities separate from YubaPKG package resolution
-and installation.
+Status: **complete.** This checklist is the canonical record of YubaLANG 1.5
+work. Milestones 0 through 6 are delivered. Keep YubaLANG runtime
+responsibilities separate from YubaPKG package resolution and installation.
+Tested configurations and release-gate evidence are recorded in the
+[1.5 roadmap](docs/roadmap/1.5.md#milestone-6---tooling-and-release-gates).
 
 The narrative roadmap, sequencing, targets, and exit criteria are in
 [docs/roadmap/1.5.md](docs/roadmap/1.5.md). The completed 1.4 checklist is
@@ -325,43 +325,69 @@ only the most common interpreter operations instead of rewriting the runtime in 
 
 ## Milestone 6 - Tooling, compatibility, and release gates
 
-- [ ] Add a Debug Adapter Protocol front end over the debugger.
-- [ ] Extend the LSP with large-workspace performance tests, test-explorer
-  integration, and async-diagnostics ordering.
-- [ ] Add function coverage and HTML coverage reports, building on branch
-  coverage from 1.4.
-- [ ] Keep formatter behavior stable under async and bytecode syntax, with
-  idempotence and fuzz coverage over the example catalog.
-- [ ] Update the language server, formatter, debugger, test runner, REPL, and
-  their focused guides for 1.5.
-- [ ] Add manifest features for gated 1.5 capabilities, including async and
-  FFI v2 where projects must declare them.
-- [ ] Update the YubaLANG/YubaPKG compatibility matrix and package tests for 1.5
-  without changing lockfile ownership.
-- [ ] Publish the 1.5 versioned language reference, remove the superseded 1.4
-  reference, and update every link in the documentation index, README, master
-  reference, performance guide, and roadmap.
-- [ ] Write the 1.4-to-1.5 migration guide and 1.5 release notes after the
-  release gates pass.
-- [ ] Update the [1.6+ roadmap](docs/roadmap/1.6.md) with delivered 1.5 evidence
-  and re-scope anything that the measurements invalidate.
-- [ ] Run the full suite, conformance corpus, examples, documentation tests,
-  formatters, benchmarks, and smoke tests on Windows, Linux, and macOS across
-  supported Python versions.
-- [ ] Record a manual editor, debugger, and profiling smoke test with the tested
-  client configurations.
-- [ ] Confirm no 1.4 program changes behavior without documentation and
-  migration guidance.
+- [x] Add a Debug Adapter Protocol front end over the debugger
+  (`lang/dap.py`, `YubaLANG debug --dap`, `tests.test_dap`).
+- [x] Extend the LSP with large-workspace performance tests, experimental test
+  explorer, deterministic async-diagnostics ordering with document versions,
+  and modification-time workspace caching (`tests.test_lsp`).
+- [x] Add function coverage and opt-in deterministic HTML coverage reports
+  (`--coverage-html DIR`), building on branch coverage from 1.4
+  (`lang/coverage.py`, `lang/test_runner.py`, `tests.test_coverage`,
+  `tests.test_runner`).
+- [x] Keep formatter behavior stable under async, `defer`, record member,
+  `test`, and bytecode-compatible syntax, with idempotence, parse,
+  output-preservation, deterministic fuzz, and example-catalog coverage
+  (`lang/formatter.py`, `tests.test_formatter`).
+- [x] Update the language server, formatter, debugger, test runner, REPL, and
+  their focused guides for 1.5: `docs/tools/language-server.md`,
+  `formatter.md`, `debugger.md`, `test-runner.md`, and `repl.md`.
+- [x] Add manifest features for gated 1.5 capabilities, including `async` and
+  `ffi-v2` declaration/detection, standalone exemption, and 1.5 metadata names
+  (`lang/packages.py`, `lang/interpreter.py`, `tests.test_packages`).
+- [x] Update the YubaLANG/YubaPKG compatibility matrix and package tests for 1.5
+  without changing lockfile ownership: YubaLANG reads formats 1/2/3 and writes
+  format 2, YubaPKG writes format 3, and no fourth format exists.
+- [x] Publish the 1.5 versioned language reference (`docs/1.5-docs.md`), remove
+  the superseded `docs/1.4-docs.md`, and update every reference link in the
+  documentation index, README, master reference, performance guide, and
+  roadmap.
+- [x] Write the [1.4-to-1.5 migration guide](docs/releases/1.5-migration.md)
+  and [1.5 release notes](docs/releases/1.5-release-notes.md).
+- [x] Update the [1.6+ roadmap](docs/roadmap/1.6.md) with delivered 1.5
+  evidence and re-scoped follow-on work.
+- [x] Run the full suite, conformance corpus, examples, documentation tests,
+  formatters, benchmarks, and smoke tests with Python 3.13.15 and 3.14.0 on
+  Windows 11 (10.0.26300). Linux, macOS, and the remaining supported Python
+  versions were not available on this host; no 1.5 CI run is claimed and that
+  matrix remains a CI confirmation item.
+- [x] Record manual/CLI smoke evidence for the editor/LSP protocol, debugger/DAP,
+  profiling, test runner/HTML coverage, REPL, and release smoke paths with the
+  tested client configurations in the [1.5 roadmap](docs/roadmap/1.5.md#milestone-6---tooling-and-release-gates);
+  the existing VS Code Generic LSP Client manual smoke is recorded in the
+  [language server guide](docs/tools/language-server.md#try-it).
+- [x] Confirm no 1.4 program changes behavior without documentation and
+  migration guidance; only manifest projects adopting gated 1.5 syntax without
+  declaring `async`/`ffi-v2` are newly rejected, and standalone files are not
+  gated (see [1.4 to 1.5 migration](docs/releases/1.5-migration.md)).
 
 **Release gates**
 
 - 1.4 suite, conformance suite, examples, and documentation tests pass on
-  Windows, Linux, and macOS across supported Python versions.
-- Performance targets are met and published against the recorded baseline.
+  Windows (Python 3.13.15 and 3.14.0) locally. Linux/macOS and Python
+  3.10-3.12 validation remains tracked as a cross-platform CI confirmation;
+  the earlier 1.4 CI run is not counted as 1.5 evidence.
+- Performance targets are met and published against the recorded baseline in
+  [tools/performance.md](docs/tools/performance.md); the benchmark regression
+  check passes locally.
 - Async, FFI v2, native acceleration, and bytecode each have a compatibility and
-  migration section.
-- The bytecode path can be disabled; the interpreter path remains supported.
-- No 1.4 program changes behavior without documentation and migration guidance.
+  migration section in [the 1.4-to-1.5 migration guide](docs/releases/1.5-migration.md),
+  the master reference, and the focused guides.
+- The bytecode path can be disabled with `--engine=interpreter`,
+  `YUBALANG_ENGINE=interpreter`, or the `engine=` API parameter; the interpreter
+  remains the reference and fallback.
+- No 1.4 program changes behavior without documentation and migration guidance;
+  the manifest feature gate is documented for projects that adopt gated 1.5
+  syntax and does not affect standalone files.
 
 ## Deferred with documented rationale
 

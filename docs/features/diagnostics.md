@@ -105,7 +105,7 @@ message wording.
 - `--strict` enables strict-only checks such as `invalid-annotation` and also
   fails when warnings are reported.
 - `--json` prints the versioned JSON object described in the
-  [1.4 language reference](../1.4-docs.md#json-check-output).
+  [1.5 language reference](../1.5-docs.md#json-check-output).
 
 Neither `--deny-warnings` nor `--strict` changes how a program executes. They
 affect only the static check command.
@@ -116,5 +116,5 @@ affect only the static check command.
 - A new check receives a new code.
 - Severity is part of the code's contract. A warning does not become an error
   in default mode.
-- The JSON `schemaVersion` is `1` for 1.4. New fields may be added; existing
+- The JSON `schemaVersion` is `1` for 1.5. New fields may be added; existing
   fields keep their meaning.

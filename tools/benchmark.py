@@ -457,7 +457,7 @@ def _build_workloads(
             "name": "benchmark-project",
             "version": "0.1.0",
             "entry": "main.yl",
-            "yubalang": "1.4",
+            "yubalang": "1.5",
             "features": [],
             "dependencies": {},
         }, indent=2) + "\n",

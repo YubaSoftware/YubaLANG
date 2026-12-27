@@ -137,7 +137,8 @@ def format_source(
 
         command = parts[0] if parts else ""
         is_exact_end = content in (
-            "endfunc", "endloop", "endtry", "endmatch"
+            "endfunc", "endloop", "endtry", "endmatch", "enddefer",
+            "endmethod", "endconstructor", "endtest",
         )
         closing = command if command == "endif" or is_exact_end else ""
 
@@ -178,7 +179,9 @@ def format_source(
                 blocks.pop()
             expected = {
                 "endif": "if", "endfunc": "func", "endloop": "loop",
-                "endtry": "try", "endmatch": "match",
+                "endtry": "try", "endmatch": "match", "enddefer": "defer",
+                "endmethod": "method", "endconstructor": "constructor",
+                "endtest": "test",
             }[closing]
             if not blocks or blocks[-1][0] != expected:
                 raise FormatError(f"line {line_number}: {closing} without a matching block")
@@ -213,12 +216,22 @@ def format_source(
             blocks.append(("loop", line_number))
         elif command == "try":
             blocks.append(("try", line_number))
+        elif command == "defer" and len(parts) == 1:
+            blocks.append(("defer", line_number))
+        elif command == "record" and len(parts) >= 4 and parts[1] in (
+            "method", "constructor"
+        ):
+            blocks.append((parts[1], line_number))
+        elif command == "test" and len(parts) >= 2:
+            blocks.append(("test", line_number))
 
     if blocks:
         block, line_number = blocks[-1]
         ending = {
             "if": "endif", "func": "endfunc", "loop": "endloop",
             "try": "endtry", "match": "endmatch", "case": "endmatch",
+            "defer": "enddefer", "method": "endmethod",
+            "constructor": "endconstructor", "test": "endtest",
         }[block]
         raise FormatError(f"line {line_number}: missing {ending}")
 

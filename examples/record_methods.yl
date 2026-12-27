@@ -1,11 +1,11 @@
 record define Person name:string
 
 record constructor Person name:string
-setattr self name name
+    setattr self name name
 endconstructor
 
 record method Person greeting -> string
-return self.name
+    return self.name
 endmethod
 
 record create Person person Ada

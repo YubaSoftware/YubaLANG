@@ -116,6 +116,20 @@ registers.
 - Document and workspace symbol search.
 - Quick fixes for misspelled command names.
 - Incremental document changes with stale-version rejection.
+- 1.5 diagnostic ordering: parse, checker, and project-import diagnostics are
+  sorted deterministically by range, severity, code, and message before
+  publication, and published diagnostics include the document `version` when
+  known.
+- 1.5 test explorer capability (`experimental.testExplorer`):
+  `yubalang/listTests` returns in-language `test` blocks with name, URI, and
+  one-based line in deterministic order (or an error entry on parse failure),
+  and `yubalang/runTests` executes in-language tests for a document URI with
+  optional `filter`, `coverage`, and `timeout` parameters and returns per-test
+  status, detail, output, and `PASS`/`FAIL`/`ERROR` counts.
+- 1.5 workspace performance: the workspace index caches parsed files by
+  modification time, so repeated queries on large workspaces reuse cached
+  entries and reread only files whose modification time changed or that were
+  invalidated by notifications.
 
 Diagnostics and symbol lookup are static and intentionally do not execute
 programs. Editors may send full or ranged document changes with monotonically
@@ -134,7 +148,9 @@ best-effort suggestions, not a complete semantic type engine. Async syntax is
 supported stably across completion, hover, semantic tokens, and folding; the
 regression tests are
 `py -m unittest tests.test_lsp.LanguageServerTests.test_async_completion_hover_semantic_tokens_and_folding`
-and the async formatter test in `tests.test_formatter`.
+and the async formatter test in `tests.test_formatter`. The 1.5 test-explorer,
+deterministic async diagnostic-ordering, and large-workspace performance tests
+live in the same module and run with `py -m unittest tests.test_lsp`.
 
 ## Try it
 

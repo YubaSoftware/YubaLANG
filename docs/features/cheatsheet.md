@@ -1,7 +1,7 @@
 # YubaLANG syntax and built-in cheat sheet
 
 A compact reference for everyday YubaLANG syntax. For complete rules, see the
-[1.4 language reference](../1.4-docs.md) and the
+[1.5 language reference](../1.5-docs.md) and the
 [master reference](../master-reference.md).
 
 ## Program shape

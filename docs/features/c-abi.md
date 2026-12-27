@@ -378,10 +378,14 @@ validate new signatures. Pointers, strings, structs, arrays, and ownership
 transfer were previously rejected; code must now state ownership explicitly
 rather than relying on an implicit pointer convention.
 
-The [1.4 language reference](../1.4-docs.md) remains available until the 1.5
-release documentation is finalized. Use this guide for current FFI v2 behavior
-and the [master reference](../master-reference.md#native-c-interface) for the
-consolidated reference.
+The FFI v2 behavior is part of the
+[1.5 language reference](../1.5-docs.md#c-abi-and-ffi-v2). Use this guide for
+detailed FFI v2 behavior and the
+[master reference](../master-reference.md#native-c-interface) for the
+consolidated reference. Manifest-backed projects must declare `"ffi-v2"` in
+`features`; legacy narrow `ffi call` programs remain ungated and standalone
+files are not gated. See
+[manifest features](../projects/package-manager.md#manifest-features).
 
 ## Non-C extension path
 

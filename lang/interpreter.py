@@ -14,6 +14,7 @@ from .diagnostics import format_diagnostic
 from .expressions import evaluate_expression
 from .packages import (
     PackageError,
+    enforce_project_features,
     find_project_root,
     read_manifest,
     resolve_dependency,
@@ -1647,6 +1648,26 @@ def _execute_lines_reference(
         index += 1
 
 
+def _enforce_source_project_features(
+    lines: list[str], runtime: Runtime, source_name: str
+) -> None:
+    if source_name == "<memory>":
+        return
+    source_path = Path(source_name).resolve()
+    if source_path in runtime.project_root_cache:
+        project_root = runtime.project_root_cache[source_path]
+    else:
+        project_root = find_project_root(source_path)
+        runtime.project_root_cache[source_path] = project_root
+    if project_root is None:
+        return
+    manifest = runtime.manifest_cache.get(project_root)
+    if manifest is None:
+        manifest = read_manifest(project_root)
+        runtime.manifest_cache[project_root] = manifest
+    enforce_project_features(project_root, manifest, lines)
+
+
 def execute_lines(
     lines: list[str],
     runtime: Runtime | None = None,
@@ -1666,6 +1687,18 @@ def execute_lines(
         runtime.engine = _validate_engine(engine)
     else:
         runtime.engine = _validate_engine(runtime.engine)
+    try:
+        _enforce_source_project_features(lines, runtime, source_name)
+    except PackageError as error:
+        line_number = int(getattr(error, "line_number", 1))
+        line_index = min(max(line_number, 1), max(len(lines), 1)) - 1
+        source_line = lines[line_index] if 0 <= line_index < len(lines) else ""
+        print(
+            format_diagnostic(
+                error, source_name, line_number, source_line, runtime
+            )
+        )
+        raise SystemExit(1) from error
     _collect_record_type_names(lines, runtime)
     if runtime.function_invoker is None:
         runtime.function_invoker = (

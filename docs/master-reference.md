@@ -6,21 +6,21 @@ annotations, runtime, modules, package workflow, formatter, test runner and
 coverage, debugger, language server, and native C interface. The focused guides
 linked below provide additional installation and operational detail.
 
-YubaLANG 1.4 is complete, so this reference documents implemented 1.4 behavior
-and the delivered 1.5 capabilities (interpreter speed, bytecode engine and
-cache, profiling, and Milestone 4 concurrency and asynchronous I/O). The
-released checklist is archived in the
-[1.4 roadmap](roadmap/1.4.md) and [1.4 checklist](roadmap/1.4-checklist.md). The
-active 1.5 plan is the [1.5 checklist](../todo.md) and
-[1.5 roadmap](roadmap/1.5.md); work after 1.5 is in the
-[1.6+ roadmap](roadmap/1.6.md).
+YubaLANG 1.5 is complete, so this reference documents implemented 1.5 behavior,
+including interpreter speed, bytecode engine and cache, profiling, deterministic
+concurrency and asynchronous I/O, FFI v2, broad C ABI access with native
+acceleration, and Milestone 6 tooling. The completed checklist is in
+[todo.md](../todo.md), the release record is in the
+[1.5 roadmap](roadmap/1.5.md), and the superseded
+[1.4 roadmap](roadmap/1.4.md) and
+[1.4 checklist](roadmap/1.4-checklist.md) remain archived. Work after 1.5 is in
+the [1.6+ roadmap](roadmap/1.6.md).
 
 ## Contents
 
 - [Running YubaLANG](#running-yubalang)
 - [Source syntax](#source-syntax)
 - [Lexical rules and evaluation](#lexical-rules-and-evaluation)
-- [Expressions and assignment](#expressions-and-assignment)
 - [Variables and types](#variables-and-types)
 - [Expressions and literals](#expressions-and-literals)
 - [Commands and built-ins](#commands-and-built-ins)
@@ -62,7 +62,7 @@ When running from a source checkout, use `py -3 YubaLANG.py` instead of
 | `YubaLANG check [--strict] [--deny-warnings] [--json] <file.yl>` | Report static diagnostics without execution. |
 | `YubaLANG explain <diagnostic-code>` | Explain a stable diagnostic code with an example. |
 | `YubaLANG doc [--format markdown\|html] [--output PATH] [path]` | Generate API documentation from declarations and doc comments. |
-| `YubaLANG debug [--break [file:]line]... <file.yl>` | Run with the interactive debugger. |
+| `YubaLANG debug [--dap] [--break [file:]line]... <file.yl>` | Run with the interactive debugger or serve Debug Adapter Protocol over stdio. |
 | `YubaLANG fmt [--check\|--write] [--config PATH] <file-or-directory>...` | Check or format source. |
 | `YubaLANG test [options] [file-or-directory]` | Run output-based and in-language tests. |
 | `YubaLANG package <subcommand>` | Manage project dependencies. |
@@ -254,7 +254,7 @@ example for any code. See the [diagnostic reference](features/diagnostics.md).
 Expression-bearing commands accept literals, variable names, collections,
 parentheses, arithmetic operators, comparisons, and boolean operators. The
 precedence and grammar are specified in the
-[YubaLANG 1.4 reference](1.4-docs.md#formal-grammar).
+[YubaLANG 1.5 reference](1.5-docs.md#formal-grammar).
 
 Expressions may also call user-defined functions and imported standard-library
 functions by name or qualified name, with positional or `name=value` keyword
@@ -262,7 +262,7 @@ arguments. `range(...)` and the empty `set()` constructor remain expression
 forms. Attribute access, indexing, slicing, method calls, chained receivers,
 lambdas, optional chaining (`?.` and `?.[...]`/`?.(...)`), null-coalescing
 (`?:`), and `*`/`**` unpacking are supported. See
-[expressions and assignment](1.4-docs.md#expressions-and-assignment).
+[expressions and assignment](1.5-docs.md#expressions-and-assignment).
 
 `set <variable> = <expression>` assigns to an existing variable without
 changing its declared type:
@@ -869,7 +869,7 @@ closure. Cleanup runs in reverse registration order, attempts every resource
 even when one `close()` fails, and raises the first failure after all cleanup
 has been attempted. Hosts can track any object with a `close()` method through
 `Runtime.register_resource`, `close_resource`, and `close_resources`; see
-[resource lifecycle](1.4-docs.md#resource-lifecycle). Closing an already closed
+[resource lifecycle](1.5-docs.md#resource-lifecycle). Closing an already closed
 resource is a no-op.
 
 Function calls are limited to a configurable `max_call_depth` (128 by default).
@@ -893,18 +893,25 @@ Module-level functions are public by default. Declare a helper with
 functions in that module can still call the helper. Private visibility is
 limited to module-level functions.
 
-Projects use `yuba.json` and `yuba.lock.json`. YubaLANG 1.4 accepts manifests
-targeting runtime 1.2, 1.3, or 1.4 and reads lockfile formats 1, 2, and 3. Format 1
-records direct dependencies, format 2 records path/Git dependency graphs, and
-format 3 records registry releases, artifact hashes, and the complete graph.
-Manifests may declare required capabilities in `features` and use a YubaLANG
-runtime range such as `">=1.4 <2.0"`; both are checked before execution.
-YubaLANG's package commands write format 2 for path/Git dependencies; YubaPKG
-writes format 3 and resolves path, Git, and registry dependencies. YubaLANG
-can validate and import already-installed registry packages from a format-3
-lockfile without network access, but does not resolve or download them. See
-the [package guide](projects/package-manager.md#compatibility-matrix) for the complete
-compatibility matrix.
+Projects use `yuba.json` and `yuba.lock.json`. YubaLANG 1.5 accepts manifests
+targeting runtime 1.2, 1.3, 1.4, or 1.5 and reads lockfile formats 1, 2, and 3.
+Format 1 records direct dependencies, format 2 records path/Git dependency
+graphs, and format 3 records registry releases, artifact hashes, and the
+complete graph. Manifests may declare required capabilities in `features` and
+use a YubaLANG runtime range such as `">=1.4 <2.0"` or `">=1.5"`; both are
+checked before execution. Manifest-backed projects must declare `"async"` when
+source uses async syntax or async APIs and `"ffi-v2"` when source uses FFI v2
+syntax, `ffi abi`, or `import std.c`; standalone files without a manifest are
+not gated. Capability names for bytecode, profiling, native acceleration,
+function/HTML coverage, and DAP are accepted metadata. YubaLANG's package
+commands write format 2 for path/Git dependencies; YubaPKG writes format 3 and
+resolves path, Git, and registry dependencies. No fourth lockfile format is
+added. YubaLANG can validate and import already-installed registry packages
+from a format-3 lockfile without network access, but does not resolve or
+download them. See the
+[package guide](projects/package-manager.md#compatibility-matrix) and
+[manifest features](projects/package-manager.md#manifest-features) for the
+complete compatibility matrix and gating rules.
 
 Bundled `std.*` modules resolve from the runtime before package or local
 lookup. Other imports resolve dependencies from the nearest package manifest;
@@ -991,11 +998,14 @@ exercises representative APIs from these modules.
 
 ### REPL
 
-Start with `YubaLANG repl`. The REPL maintains variables and functions across
-commands, collects multiline `if`, `func`, `loop`, and `try` blocks, and
-accepts `exit` or `quit` to leave. Enter `reset` to close tracked files and
-start with a fresh runtime. End-of-file discards an incomplete block with a
-notice.
+Start with `YubaLANG repl` (or `YubaLANG repl --debug` to attach the debugger).
+The REPL maintains variables and functions across commands, collects multiline
+`if`, `func`, `async func`, `loop`, `try`, `match`, `defer`, `record method`,
+and `record constructor` blocks, supports `:help`, `:type`, `:doc`, `:load`,
+`:save`, `:history`, `:debug`, and `:reset`, and accepts `exit` or `quit` to
+leave. Enter `reset` to close tracked files and start with a fresh runtime.
+End-of-file discards an incomplete block with a notice. See the
+[REPL guide](tools/repl.md).
 
 ### Debugger
 
@@ -1023,8 +1033,13 @@ terminal frontend over the same hooks. It supports breakpoints, continue, step,
 next, finish, stack, variables, source listing, `tasks`, `suspend`, `resume`,
 `cancel`, and quit, writing prompts to standard error so program output is
 unchanged. Task commands accept an id or name and keep the frontend's local
-snapshot updated after each action. See the
-[debugger section](1.4-docs.md#debugger-hooks-and-interactive-frontend). The
+snapshot updated after each action. `YubaLANG debug --dap [file.yl]` serves the
+Debug Adapter Protocol over stdio with conditional/exception breakpoints,
+stepping, stack/scopes/variables/evaluate/source, async task threads, output
+events, terminate, and disconnect; function breakpoints, variable mutation,
+and restart are not supported. See the
+[debugger section](1.5-docs.md#debugger-hooks-and-interactive-frontend) and
+the [debugger guide](tools/debugger.md). The
 async task behavior is covered by
 `tests.test_debugger.DebuggerTests.test_events_list_tasks_and_expose_task_controls`
 and
@@ -1038,7 +1053,8 @@ supports:
 
 ```text
 YubaLANG test [--filter PATTERN|-k PATTERN] [--json|--tap] [--coverage]
-    [--jobs N] [--timeout SECONDS] [--junit PATH] [file-or-directory]
+    [--jobs N] [--timeout SECONDS] [--junit PATH] [--min-coverage PERCENT]
+    [--coverage-html DIR] [--debug-events PATH] [file-or-directory]
 ```
 
 The default directory is `tests/cases` and the default per-test timeout is 10
@@ -1053,7 +1069,17 @@ channel named by `YUBALANG_COVERAGE_FILE` as
 `{"version": 1, "files": {"<source>": {"<line>": <hits>}}}`, and the runner
 reports an overall percentage, per-file percentages, and uncovered lines. A
 line is executable when it contains a statement; blank lines, comments, and
-block terminators are excluded. JSON reports add a `coverage` object.
+block terminators are excluded. Branch coverage adds a `branches` summary and
+function coverage counts declared functions, record methods, and record
+constructors (including private and async functions) with a `functions`
+summary and uncovered function names. The interpreter side channel keeps its
+existing shape and adds `branches`/`functions` maps when present.
+`--coverage-html DIR` or `--coverage-html=DIR` enables coverage and writes a
+deterministic static `index.html` plus per-file pages named from the source
+path with non-alphanumeric characters replaced by `_`. JSON reports add a
+`coverage` object without changing the default report shape. Results are
+assembled in deterministic discovery order even with `--jobs`. See the
+[test runner and coverage guide](tools/test-runner.md).
 
 Timeouts are async-aware. The runner passes the timeout to setup/teardown
 hooks and subprocess and in-language cases via `YUBALANG_TEST_TIMEOUT`; the
@@ -1087,7 +1113,12 @@ indentation to four spaces, preserves statement text and comments, and
 requires valid quoting and matched block structure. Async syntax, including
 `async func` and `async func private define` blocks, nested `if`/`loop`/
 `try`/`match` blocks, and `await` initializers, formats idempotently without
-altering program output. See the
+altering program output. The 1.5 block rules also cover `defer`/`enddefer`,
+`record method`/`endmethod`, `record constructor`/`endconstructor`, and
+`test`/`endtest`, while preserving single-line `defer close <variable>` and
+reporting unclosed or mismatched blocks with the expected terminator.
+Idempotence, parse, and output-preservation tests cover deterministic fuzz
+inputs and the full example catalog. See the
 [formatter guide](tools/formatter.md) and
 `tests.test_formatter.FormatterTests.test_formats_async_functions_blocks_and_await_idempotently`.
 
@@ -1183,10 +1214,17 @@ and parameters remain limited to open documents for rename safety. The index
 skips hidden and dependency directories and files larger than 1 MiB. In
 projects, the server resolves imports from the nearest manifest and checked
 lockfile without network access, and provides read-only language features for
-public dependency functions. The server does not execute source. Diagnostics
-carry the same stable `code` values as `check --json` and use LSP severity `1`
-for errors and `2` for warnings. VS Code
-requires a generic LSP client extension. See
+public dependency functions. The server advertises an experimental test
+explorer (`experimental.testExplorer` with `yubalang/listTests` and
+`yubalang/runTests`) that lists in-language `test` blocks and runs them with
+optional `filter`, `coverage`, and `timeout` parameters. Diagnostics from
+parsing, checking, and project imports are sorted deterministically by range,
+severity, code, and message and include the published document `version` when
+known; the workspace index caches parsed files by modification time so repeated
+large-workspace queries reuse cached entries. The server does not execute
+source. Diagnostics carry the same stable `code` values as `check --json` and
+use LSP severity `1` for errors and `2` for warnings. VS Code requires a
+generic LSP client extension. See
 [language server setup](tools/language-server.md).
 
 ## Native C interface
@@ -1323,14 +1361,17 @@ Language and runtime changes follow these rules:
 The 1.4 design remained interpreter-only. YubaLANG 1.5 adds an experimental
 hybrid bytecode engine and validation-first cache behind an engine switch while
 keeping the optimized interpreter as the reference implementation; benchmark
-gates and differential tests govern it. Milestone 4 delivers deterministic
+gates and differential tests govern it. 1.5 delivers deterministic
 single-threaded concurrency and asynchronous I/O: eager async functions and
 await expressions, FIFO scheduling, timers and a virtual clock, cancellation,
 structured groups, channels, select, deadlines, streaming HTTP bodies with
 backpressure, TCP socket primitives, async standard-library variants, and
-async-aware debugger and test-runner support. Records gained field defaults and named
-construction, methods, and code-running constructors; inheritance remains
-outside 1.4.
+async-aware debugger and test-runner support. FFI v2, `std.c`, and optional
+native acceleration extend the native boundary, and the tooling suite adds DAP,
+LSP test explorer/diagnostics/caching, function and HTML coverage, formatter
+block and idempotence coverage, and manifest feature gating for `async` and
+`ffi-v2`. Records gained field defaults and named construction, methods, and
+code-running constructors; inheritance remains outside 1.5.
 The current package workflow does not build generated code or native
 dependencies into application bundles; that scope remains gated on concrete
 distribution needs. The C ABI remains the only in-process native extension
@@ -1341,5 +1382,8 @@ protocol first if a concrete need appears.
 For an introductory path, begin with the [getting-started guide](guides/getting-started.md)
 and [documentation guide](index.md), then
 refer to [built-ins](features/builtins.md), [projects](projects/package-manager.md),
-[formatting](tools/formatter.md), [installation](setup/install.md), and
+[formatting](tools/formatter.md), [debugging and DAP](tools/debugger.md),
+[testing and coverage](tools/test-runner.md), [REPL](tools/repl.md),
+[installation](setup/install.md), [1.4 to 1.5 migration](releases/1.5-migration.md),
+[1.5.0 release notes](releases/1.5-release-notes.md), and
 [examples](guides/examples.md).

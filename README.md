@@ -8,7 +8,7 @@ Start with the [documentation guide](docs/index.md) to choose a path.
 ### Learn the language
 
 - [Getting started](docs/guides/getting-started.md)
-- [YubaLANG 1.4 language reference](docs/1.4-docs.md)
+- [YubaLANG 1.5 language reference](docs/1.5-docs.md)
 - [Master feature reference](docs/master-reference.md)
 - [Built-in function reference](docs/features/builtins.md)
 - [Standard library](docs/features/standard-library.md)
@@ -20,6 +20,11 @@ Start with the [documentation guide](docs/index.md) to choose a path.
 - [Multi-module project tutorial](docs/projects/project-tutorial.md)
 - [Formatting source files](docs/tools/formatter.md)
 - [Language server and editor setup](docs/tools/language-server.md)
+- [Debugger and Debug Adapter Protocol](docs/tools/debugger.md)
+- [Test runner and coverage](docs/tools/test-runner.md)
+- [Interactive REPL](docs/tools/repl.md)
+- [Profiling and performance](docs/tools/profiling.md)
+- [Bytecode engine and cache](docs/tools/bytecode.md)
 - [Diagnostics, codes, and check modes](docs/features/diagnostics.md)
 - [Installation](docs/setup/install.md)
 - [Building custom platform binaries](docs/setup/building-custom-binaries.md)
@@ -28,13 +33,15 @@ Start with the [documentation guide](docs/index.md) to choose a path.
 
 - [Calling C functions](docs/features/c-abi.md)
 - [Runtime performance](docs/tools/performance.md)
+- [1.4 to 1.5 migration notes](docs/releases/1.5-migration.md)
+- [1.5.0 release notes](docs/releases/1.5-release-notes.md)
 - [1.3 to 1.4 migration notes](docs/releases/1.4-migration.md)
 - [1.4.0 release notes](docs/releases/1.4-release-notes.md)
 - [1.2 to 1.3 migration notes](docs/releases/1.3-migration.md)
 - [1.3.0 release notes](docs/releases/1.3-release-notes.md)
 - [1.4 roadmap (completed)](docs/roadmap/1.4.md)
 - [1.4 checklist (archived)](docs/roadmap/1.4-checklist.md)
-- [1.5 checklist (active)](todo.md)
+- [1.5 checklist (completed)](todo.md)
 - [1.5 roadmap](docs/roadmap/1.5.md)
 - [1.6+ roadmap](docs/roadmap/1.6.md)
 - [YubaLANG feature backlog](docs/roadmap/features.md)
@@ -69,6 +76,15 @@ lifetime/thread/async rules, platform differences, crash risk, non-C extension
 recommendation, and migration from the 1.4 narrow bridge, and the
 [performance guide](docs/tools/performance.md#native-acceleration) for native
 acceleration modes, builds, and measured results.
+Milestone 6 (1.5 tooling and release gates) is complete: `debug --dap` serves
+the Debug Adapter Protocol; the LSP adds an experimental test explorer,
+deterministic diagnostics with document versions, and large-workspace caching;
+the test runner adds function coverage and deterministic HTML coverage reports;
+and the formatter, REPL, focused tool guides, 1.5 reference, migration guide,
+and release notes cover 1.5. Manifest-backed projects gate `"async"` and
+`"ffi-v2"` capabilities while standalone files remain ungated. See the
+[1.5 roadmap](docs/roadmap/1.5.md) for release-gate evidence and the
+[1.5.0 release notes](docs/releases/1.5-release-notes.md) for the full list.
 
 ## License
 

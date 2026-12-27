@@ -1,9 +1,9 @@
 func define cleanup
     defer
-    text output "second"
+        text output "second"
     enddefer
     defer
-    text output "first"
+        text output "first"
     enddefer
 endfunc
 

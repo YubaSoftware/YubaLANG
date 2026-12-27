@@ -21,8 +21,8 @@ irm https://raw.githubusercontent.com/yubalang/yubalang/main/installers/windows/
 
 The installers download the latest GitHub release, verify the SHA-256 checksum,
 and install or replace the executable. To install a specific tag, download the
-corresponding installer script and pass `--version v1.4.0` on macOS/Linux or
-`-Version v1.4.0` on Windows. Re-running the installer updates an existing
+corresponding installer script and pass `--version v1.5.0` on macOS/Linux or
+`-Version v1.5.0` on Windows. Re-running the installer updates an existing
 installation.
 
 The Unix installer installs to `~/.local/bin` by default. If that directory is
@@ -50,24 +50,32 @@ The standalone executable bundles Python. Running from a source checkout
 requires Python 3.10 or newer; Git is required only for Git dependencies.
 Building a native C library for the FFI examples also requires a platform C
 compiler.
-The test command discovers `*.yl` files in `tests/cases` by default; each test
-needs a sibling `<name>.expected.txt` file containing its exact expected
-standard output. Use `--filter PATTERN` to run matching test names, `--json`
-for structured results and failure details, and `--coverage` for opt-in
-source-line coverage. Tests are non-interactive and do not provide
-setup/teardown hooks.
+The test command discovers `*.yl` files in `tests/cases` by default. Output
+tests pair a program with a sibling `<name>.expected.txt` file containing its
+exact expected standard output; `.yl` files with in-language `test`/`expect`
+blocks run as in-language suites. Setup/teardown hooks (`_setup.yl`/
+`_teardown.yl` and `<stem>.setup.yl`/`<stem>.teardown.yl`), filtering, parallel
+execution, timeouts, JSON/TAP/JUnit reporting, and coverage are supported. See
+the [test runner and coverage guide](../tools/test-runner.md) for details.
 
-With `--coverage`, the runner collects per-file executable-line hit counts from
-the interpreter's side channel and adds a text percentage summary and per-file
-uncovered lines, or a `coverage` object in JSON output. Coverage is off by
-default; the default output comparison and JSON report are unchanged. Blank
-lines, comments, and block terminators are not counted as executable.
+With `--coverage`, the runner collects per-file executable-line, branch, and
+function hit data from the interpreter's side channel and adds a text
+percentage summary and per-file uncovered lines, or a `coverage` object in
+JSON output. `--coverage-html DIR` writes a deterministic static HTML report.
+Coverage is off by default; the default output comparison and JSON report are
+unchanged. Blank lines, comments, and block terminators are not counted as
+executable.
 
 `YubaLANG run [project-directory]` executes the manifest entry point and
 validates installed dependencies against the lockfile. `YubaLANG repl` starts
-an interactive session; enter `exit` or `quit` to leave, or `reset` to clear
-variables and functions. Multiline blocks are entered through their matching
-closing commands.
+an interactive session; enter `exit` or `quit` to leave, `:help` for commands,
+or `:reset`/`reset` to clear variables and functions. Multiline blocks
+(including async functions) are entered through their matching closing
+commands; `YubaLANG repl --debug` attaches the debugger. See the
+[REPL guide](../tools/repl.md) and [debugger guide](../tools/debugger.md).
+`YubaLANG debug --dap` serves the Debug Adapter Protocol; `YubaLANG profile`
+reports timings, and `--engine=bytecode` selects the experimental bytecode
+engine.
 
 Projects can be initialized and dependencies managed with `YubaLANG package`.
 See the [project and package guide](../projects/package-manager.md) for manifests,
@@ -95,7 +103,7 @@ Docker and CPython compatibility are checked per architecture; entries without
 an executable container or supported userspace toolchain are reported as
 unavailable rather than being claimed as supported.
 
-Push a version tag such as `v1.4.0` to build and publish the four platform
+Push a version tag such as `v1.5.0` to build and publish the four platform
 archives. The release workflow selects Python 3.12 and pins the PyInstaller
 build dependencies, fixes the source timestamp and Python hash seed, verifies
 that two builds of each executable on the same runner are byte-identical, and

@@ -69,11 +69,14 @@ kept under test with its expected output.
 
 - Try the interactive interpreter with `YubaLANG repl` (or
   `py -3 YubaLANG.py repl` from the checkout); enter `exit` to leave.
-- Debug a program with `YubaLANG debug --break [file:]line <file.yl>` and run
-  output tests with `YubaLANG test`; add `--coverage` for executable-line
-  coverage.
-- Browse the [language reference](../1.4-docs.md) for commands, types, and
-  control flow.
+- Debug a program with `YubaLANG debug --break [file:]line <file.yl>` (or
+  serve the Debug Adapter Protocol with `YubaLANG debug --dap`) and run output
+  or in-language tests with `YubaLANG test`; add `--coverage` for executable-line
+  coverage or `--coverage-html DIR` for HTML reports. See the
+  [debugger guide](../tools/debugger.md) and
+  [test runner guide](../tools/test-runner.md).
+- Browse the [language reference](../1.5-docs.md) for commands, types, and
+  control flow, and the [REPL guide](../tools/repl.md) for interactive use.
 - Use the [examples](../../examples/) as complete programs.
 - For a project with imports and dependencies, see the
   [project and package guide](../projects/package-manager.md).

@@ -2,37 +2,41 @@
 
 YubaLANG projects use a dependency-free JSON manifest named `yuba.json` and a
 generated `yuba.lock.json`. Both files should be checked into version control.
-YubaLANG 1.4 accepts manifests targeting runtime 1.2, 1.3, or 1.4 and reads
-lockfile formats 1, 2, and 3. Format 1 records direct dependencies only; format
-2 records the complete path/Git graph; format 3 adds exact registry releases,
-artifact hashes, and the complete graph. YubaPKG accepts manifests targeting
-runtime 1.2 through 1.4 and writes format 3. The YubaLANG package commands
-continue to install path/Git sources; use YubaPKG to install or update registry
-dependencies.
+YubaLANG 1.5 accepts manifests targeting runtime 1.2, 1.3, 1.4, or 1.5 and
+reads lockfile formats 1, 2, and 3. Format 1 records direct dependencies only;
+format 2 records the complete path/Git graph; format 3 adds exact registry
+releases, artifact hashes, and the complete graph. YubaPKG remains the owner of
+format 3 and registry resolution/installation; the YubaLANG package commands
+continue to install path/Git sources and write format 2. No fourth lockfile
+format was added in 1.5.
 
 ## Compatibility matrix
 
-This table describes the compatibility contract exercised for the 1.4
-release and YubaPKG 0.1.0. The cross-platform CI, package-build, and YubaPKG
-integration checks passed in
+This table describes the YubaLANG package contract for 1.5 and the retained
+YubaPKG 0.1.0 contract. The earlier 1.4 compatibility contract was exercised
+by the cross-platform CI, package-build, and YubaPKG integration checks in
 [run #46807362211](https://github.com/YubaSoftware/YubaLANG/actions/runs/46807362211)
-on commit `bbc37cb`; this includes Windows, Linux, and macOS with Python 3.10
-through 3.14.
+on commit `bbc37cb` (Windows, Linux, and macOS with Python 3.10 through 3.14);
+that run is 1.4 evidence and is not a claim of 1.5 CI coverage. The 1.5 package
+and gating behavior is covered by `tests.test_packages` on the tested local
+configuration recorded in the [1.5 roadmap](../roadmap/1.5.md#milestone-6---tooling-and-release-gates).
 
 | Tool/runtime | Manifest targets accepted | Lock formats read | Format written | Package behavior |
 | --- | --- | --- | --- | --- |
-| YubaLANG 1.4 | 1.2, 1.3, 1.4 | 1, 2, 3 | 2 for its path/Git commands | Imports installed registry packages from a format-3 graph offline; does not resolve or download them. |
-| YubaPKG 0.1.0 | 1.2, 1.3, 1.4 | 1, 2, 3 | 3 | Resolves path, Git, and registry dependencies; install upgrades format-1/2 locks. Registry releases must declare support for the requested YubaLANG runtime. |
-| YubaLANG 1.2 | 1.2 | Not guaranteed by this release | Legacy behavior | YubaLANG 1.3 and 1.4 syntax and format-3 registry imports are outside its compatibility contract. |
+| YubaLANG 1.5 | 1.2, 1.3, 1.4, 1.5 | 1, 2, 3 | 2 for its path/Git commands | Imports installed registry packages from a format-3 graph offline; does not resolve or download them. Gates declared `async` and `ffi-v2` capabilities in manifest projects. |
+| YubaPKG 0.1.0 (1.4 contract) | 1.2, 1.3, 1.4 | 1, 2, 3 | 3 | Resolves path, Git, and registry dependencies; install upgrades format-1/2 locks. Registry releases must declare support for the requested YubaLANG runtime. A YubaPKG release supporting 1.5 manifests keeps format 3 ownership. |
+| YubaLANG 1.2 | 1.2 | Not guaranteed by this release | Legacy behavior | YubaLANG 1.3, 1.4, and 1.5 syntax and format-3 registry imports are outside its compatibility contract. |
 
 Accepting a manifest version does not make newer language syntax available in
 an older runtime. Package metadata is the registry publisher's compatibility
 claim; the runtime verifies the locked package identity and content, not that
 the package source actually obeys the declared language-version target.
-The optional `features` list is capability metadata checked by YubaLANG 1.4,
+The optional `features` list is capability metadata checked by YubaLANG 1.5,
 and `yubalang` may be an exact supported release or a range such as
-`>=1.4 <2.0`. Format changes remain coordinated: YubaLANG 1.4 keeps format 3
-for registry imports and adds no fourth lockfile format.
+`>=1.4 <2.0` or `>=1.5`. Existing 1.4 manifests and lockfiles remain valid.
+Format ownership remains coordinated: YubaLANG still writes format 2 for its
+path/Git commands, reads formats 1, 2, and 3, and YubaPKG still writes format
+3; there is no fourth lockfile format.
 
 The bundled `std.*` modules are supplied by the YubaLANG runtime and are not
 package dependencies. They work with YubaLANG and YubaPKG projects without
@@ -55,7 +59,7 @@ manifest has the following fields:
   "name": "sample",
   "version": "0.1.0",
   "entry": "main.yl",
-  "yubalang": "1.4",
+  "yubalang": "1.5",
   "features": ["generics", "record-methods", "generators", "defer"],
   "dependencies": {}
 }
@@ -63,22 +67,22 @@ manifest has the following fields:
 
 `name`, `version`, `entry`, and `yubalang` are required strings. Dependencies
 are named packages whose source is either a relative path or a Git URL.
-YubaLANG 1.4 accepts manifests targeting versions `1.2`, `1.3`, and `1.4`;
-projects initialized by YubaLANG 1.4 target `"yubalang": "1.4"`. The current YubaPKG
-release also supports both manifest versions.
+YubaLANG 1.5 accepts manifests targeting versions `1.2`, `1.3`, `1.4`, and
+`1.5`; projects initialized by YubaLANG 1.5 target `"yubalang": "1.5"`.
+Existing manifests targeting `1.2`, `1.3`, or `1.4` remain accepted.
 
 The optional `features` array declares capabilities the project requires.
 Unknown or unavailable capabilities cause an actionable manifest error.
 The `yubalang` field also accepts runtime ranges, for example
-`">=1.4 <2.0"`. Ranges are matched against the running YubaLANG release
-before execution.
+`">=1.4 <2.0"` or `">=1.5"`. Ranges are matched against the running YubaLANG
+release before execution.
 
 ```json
 {
   "name": "sample",
   "version": "0.1.0",
   "entry": "main.yl",
-  "yubalang": "1.4",
+  "yubalang": "1.5",
   "dependencies": {
     "local_math": { "path": "../local_math" },
     "text_utils": { "git": "https://github.com/example/text-utils.git" }
@@ -94,7 +98,7 @@ YubaPKG against the configured trusted registry:
   "name": "sample",
   "version": "0.1.0",
   "entry": "main.yl",
-  "yubalang": "1.4",
+  "yubalang": "1.5",
   "dependencies": {
     "text_utils": { "registry": "^1.2.0" }
   }
@@ -176,6 +180,65 @@ update the lock and install artifacts. Format-1 and format-2 locks are upgraded
 by YubaPKG; YubaLANG's own path/Git installer continues to write format 2.
 `package verify` performs the offline consistency check and additionally
 verifies every cached registry artifact SHA-256 and installed package tree.
+
+## Manifest features
+
+`features` is validated as an array of unique capability names. YubaLANG 1.5
+recognizes the following capabilities:
+
+| Capability | Meaning |
+| --- | --- |
+| `generics`, `record-methods`, `generators`, `defer`, `match`, `enums`, `type-aliases`, `lambdas` | Language features retained from earlier releases. |
+| `regex`, `glob`, `archive`, `sqlite`, `tempfile`, `uuid`, `decimal`, `statistics`, `logging`, `terminal`, `env` | Standard-library capabilities. |
+| `ffi`, `ffi-v2` | The legacy native bridge and the 1.5 FFI v2 boundary, `std.c`, descriptors, and `ffi abi`. |
+| `async` | Deterministic async functions, tasks, channels, select, deadlines, timeouts, and `_async` standard-library APIs. |
+| `bytecode`, `profiling`, `native-acceleration` | 1.5 execution and observability capabilities. |
+| `function-coverage`, `coverage-html`, `coverage`, `lsp`, `dap`, `debugger`, `doc-comments` | Tooling capabilities. |
+
+Any other capability name, a non-array `features`, or a non-string entry is
+rejected while reading the manifest; duplicate names are de-duplicated. The
+inherited and metadata
+capabilities are accepted declarations; `async` and `ffi-v2` are additionally
+gated at run time for manifest-backed projects.
+
+Before executing a source file that belongs to a manifest project, YubaLANG
+scans the source for gated 1.5 features. A missing declaration fails before
+the program runs with a source diagnostic naming the required capability and
+the manifest path, and with exit status `1`:
+
+- `"async"` is required for `async func` declarations, `await` expressions or
+  calls, task commands (`spawn`, `cancel`, `channel`, `task`, `deadline`,
+  `timeout`, `select`), and `_async` standard-library API calls. Strings and
+  comments are ignored.
+- `"ffi-v2"` is required for `import std.c` or `import c`, `ffi abi`, and
+  `ffi call` signatures using the new scalar types, descriptors such as
+  `ptr<...>`/`borrow<...>`/`mut<...>`/`owned<...>`/`out<...>`/`array<...>`/
+  `struct<...>`/`callback<...>`, `varargs`, `error`/`errno` modifiers, or
+  `calling=` modifiers. The legacy 1.4 narrow `ffi call` scalars (`i32`,
+  `i64`, `f64`, `bool`, `void`) remain ungated.
+
+A source file outside any manifest project (for example a standalone `.yl`
+file) is not gated. A 1.4 manifest that runs synchronous, legacy-FFI source
+continues to run without new declarations; only source that adopts the gated
+1.5 syntax or APIs must add `"async"` or `"ffi-v2"` to `features`. Imports or
+dependency sources inside a manifest project are checked against that
+project's manifest as well. The check runs before execution and does not
+replace normal parser, type, or package validation.
+
+```json
+{
+  "name": "concurrent_sample",
+  "version": "0.1.0",
+  "entry": "main.yl",
+  "yubalang": "1.5",
+  "features": ["async", "ffi-v2"],
+  "dependencies": {}
+}
+```
+
+The gate is covered by `tests.test_packages`, including manifest rejection,
+declared-feature allowlisting, legacy narrow FFI acceptance, and the standalone
+file bypass.
 
 ## Import modules
 

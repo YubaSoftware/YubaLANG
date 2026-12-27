@@ -47,6 +47,35 @@ class ReplTests(unittest.TestCase):
         self.assertIn("Session reset.", output.getvalue())
         self.assertIn("Variable 'value' is not defined.", output.getvalue())
 
+    def test_repl_collects_multiline_async_functions(self):
+        entries = iter([
+            "async func define value -> int",
+            "return 42",
+            "endfunc",
+            "async func define root -> int",
+            "func call value -> task",
+            "define var answer:int = await task",
+            "return answer",
+            "endfunc",
+            "func call root -> result",
+            ":type result",
+            "exit",
+        ])
+        prompts = []
+        output = io.StringIO()
+
+        def input_fn(prompt):
+            prompts.append(prompt)
+            return next(entries)
+
+        with contextlib.redirect_stdout(output):
+            run_repl(input_fn)
+
+        self.assertGreaterEqual(prompts.count("... "), 6)
+        self.assertNotIn("error", output.getvalue().lower())
+        self.assertNotIn("expected endfunc", output.getvalue().lower())
+        self.assertIn("task", output.getvalue().lower())
+
 
 if __name__ == "__main__":
     unittest.main()

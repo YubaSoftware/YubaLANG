@@ -633,6 +633,7 @@ def main():
         timeout = 10.0
         junit_path = None
         min_coverage = None
+        coverage_html = None
         debug_events = None
         path = Path("tests/cases")
         positional = []
@@ -699,6 +700,13 @@ def main():
                 if not 0 <= min_coverage <= 100:
                     print("test: --min-coverage must be between 0 and 100", file=sys.stderr)
                     sys.exit(2)
+            elif argument == "--coverage-html":
+                if not arguments:
+                    print("test: --coverage-html requires a path", file=sys.stderr)
+                    sys.exit(2)
+                coverage_html = arguments.pop(0)
+            elif argument.startswith("--coverage-html="):
+                coverage_html = argument.split("=", 1)[1]
             elif argument.startswith("-"):
                 print(f"test: unknown option: {argument}", file=sys.stderr)
                 sys.exit(2)
@@ -708,7 +716,8 @@ def main():
             print(
                 "Usage: py YubaLANG.py test [--filter PATTERN] "
                 "[--json|--tap] [--coverage] [--jobs N] [--timeout SECONDS] "
-                "[--junit PATH] [--min-coverage PERCENT] [--debug-events PATH] "
+                "[--junit PATH] [--min-coverage PERCENT] [--coverage-html DIR] "
+                "[--debug-events PATH] "
                 "[test-file.yl|test-directory]",
                 file=sys.stderr,
             )
@@ -728,6 +737,7 @@ def main():
                 junit_path,
                 min_coverage,
                 debug_events,
+                coverage_html,
             )
         )
 

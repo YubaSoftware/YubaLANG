@@ -9,7 +9,7 @@ import sys
 from .packages import SUPPORTED_YUBALANG
 
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 LANGUAGE_VERSION = SUPPORTED_YUBALANG
 
 

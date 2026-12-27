@@ -56,9 +56,10 @@ def write_package(root: Path, name: str, source: str) -> None:
 class PackageManagerTests(unittest.TestCase):
     def test_runtime_version_ranges_and_manifest_features(self):
         cases = (
-            ("1.4.0", ">=1.4 <2.0", True),
+            ("1.5.0", ">=1.4 <2.0", True),
+            ("1.5.0", ">=1.5", True),
+            ("1.5.0", "=1.5", True),
             ("1.4.0", ">=1.5", False),
-            ("1.4.0", "=1.4", True),
             ("1.3.9", ">=1.4", False),
         )
         for version, requirement, expected in cases:
@@ -75,8 +76,14 @@ class PackageManagerTests(unittest.TestCase):
             manifest["yubalang"] = ">=1.4 <2.0"
             manifest["features"] = ["generics", "generators"]
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-            from lang.packages import read_manifest
+            from lang.packages import SUPPORTED_FEATURES, read_manifest
 
+            for feature in (
+                "async", "ffi-v2", "bytecode", "profiling",
+                "native-acceleration", "function-coverage", "coverage-html",
+                "dap",
+            ):
+                self.assertIn(feature, SUPPORTED_FEATURES)
             parsed = read_manifest(root)
             self.assertEqual(parsed["features"], ["generics", "generators"])
 
@@ -84,6 +91,96 @@ class PackageManagerTests(unittest.TestCase):
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
             with self.assertRaisesRegex(PackageError, "unsupported capability"):
                 read_manifest(root)
+
+    def test_gated_15_features_must_be_declared_by_manifests(self):
+        from lang.packages import detect_required_features
+
+        self.assertEqual(
+            detect_required_features([
+                'ffi call "native.dll" add_i32 i32 i32 left i32 2 -> result',
+            ]),
+            {},
+        )
+        self.assertEqual(
+            detect_required_features([
+                'ffi call "native.dll" count i32 borrow<ptr<void>> handle -> result',
+            ]),
+            {"ffi-v2": 1},
+        )
+        self.assertEqual(
+            detect_required_features(['import std.c as c']),
+            {"ffi-v2": 1},
+        )
+        self.assertEqual(
+            detect_required_features([
+                "async func define work -> int",
+                "    define var result:int = await task",
+                "endfunc",
+            ]),
+            {"async": 1},
+        )
+        self.assertEqual(
+            detect_required_features(['func call fs.read_async "a" -> value']),
+            {"async": 1},
+        )
+
+        async_source = (
+            "async func define answer -> int\n"
+            "    text output 42\n"
+            "    return 42\n"
+            "endfunc\n"
+            "func call answer -> task\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            write_package(root, "sample", async_source)
+            manifest_path = root / "yuba.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest["yubalang"] = "1.5"
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+            gated = run_cli("run", cwd=root)
+            self.assertEqual(gated.returncode, 1)
+            gated_output = gated.stdout + gated.stderr
+            self.assertIn("requires project feature(s) 'async'", gated_output)
+            self.assertIn("features", gated_output)
+
+            manifest["features"] = ["async"]
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            allowed = run_cli("run", cwd=root)
+            self.assertEqual(allowed.returncode, 0, allowed.stderr)
+            self.assertEqual(allowed.stdout, "42\n")
+
+            ffipath = Path(directory)
+            write_package(ffipath / "ffi_project", "ffi_project", "ffi abi\n")
+            ffi_manifest_path = ffipath / "ffi_project" / "yuba.json"
+            ffi_manifest = json.loads(ffi_manifest_path.read_text(encoding="utf-8"))
+            ffi_manifest["yubalang"] = "1.5"
+            ffi_manifest_path.write_text(json.dumps(ffi_manifest), encoding="utf-8")
+            ffi_gated = run_cli("run", cwd=ffipath / "ffi_project")
+            self.assertEqual(ffi_gated.returncode, 1)
+            self.assertIn(
+                "requires project feature(s) 'ffi-v2'",
+                ffi_gated.stdout + ffi_gated.stderr,
+            )
+
+            standalone = ffipath / "standalone.yl"
+            standalone.write_text(async_source, encoding="utf-8")
+            standalone_result = run_cli(standalone, cwd=ffipath)
+            self.assertEqual(
+                standalone_result.returncode, 0, standalone_result.stderr
+            )
+            self.assertEqual(standalone_result.stdout, "42\n")
+
+    def test_supported_manifest_versions_include_1_5(self):
+        self.assertEqual(
+            sorted(packages_module.COMPATIBLE_YUBALANG_VERSIONS),
+            ["1.2", "1.3", "1.4", "1.5"],
+        )
+        self.assertEqual(packages_module.SUPPORTED_YUBALANG, "1.5")
+        self.assertEqual(packages_module.RUNTIME_VERSION, "1.5.0")
+        self.assertEqual(packages_module.LOCK_VERSION, 2)
+        self.assertEqual(packages_module.REGISTRY_LOCK_VERSION, 3)
 
     def test_registry_lock_requirement_matches_semver_ranges(self):
         cases = (
@@ -113,7 +210,7 @@ class PackageManagerTests(unittest.TestCase):
             self.assertTrue((project / "main.yl").is_file())
             parsed = json.loads((project / "yuba.json").read_text(encoding="utf-8"))
             self.assertEqual(parsed["entry"], "main.yl")
-            self.assertEqual(parsed["yubalang"], "1.4")
+            self.assertEqual(parsed["yubalang"], "1.5")
             self.assertEqual(parsed["features"], [])
 
     def test_offline_verify_accepts_consistent_project(self):
@@ -593,7 +690,9 @@ class PackageManagerTests(unittest.TestCase):
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
             incompatible = run_cli("package", "install", cwd=project)
             self.assertEqual(incompatible.returncode, 1)
-            self.assertIn("this runtime supports 1.2, 1.3, 1.4", incompatible.stderr)
+            self.assertIn(
+                "this runtime supports 1.2, 1.3, 1.4, 1.5", incompatible.stderr
+            )
 
             manifest["yubalang"] = "1.2"
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")

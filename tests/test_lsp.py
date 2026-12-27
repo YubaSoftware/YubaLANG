@@ -763,6 +763,184 @@ class LanguageServerTests(unittest.TestCase):
             })
             self.assertEqual(fresh["result"][0]["name"], "renamed")
 
+    def test_initialize_advertises_test_explorer_and_new_block_syntax(self):
+        server = LanguageServer()
+        initialized, _ = server.handle({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {},
+        })
+        explorer = initialized["result"]["capabilities"]["experimental"]["testExplorer"]
+        self.assertTrue(explorer["supported"])
+        self.assertEqual(explorer["listTests"], "yubalang/listTests")
+        self.assertEqual(explorer["runTests"], "yubalang/runTests")
+
+        source = (
+            "record define Person name:string\n"
+            "record constructor Person name:string\n"
+            "    setattr self name name\n"
+            "endconstructor\n"
+            "record method Person label -> string\n"
+            "    return self.name\n"
+            "endmethod\n"
+            "defer\n"
+            "    text output \"done\"\n"
+            "enddefer\n"
+            "test example\n"
+            "    assert true\n"
+            "endtest\n"
+        )
+        self.assertEqual(analyze_document(source), [])
+        folding, _ = server.handle({
+            "jsonrpc": "2.0", "id": 2, "method": "textDocument/foldingRange",
+            "params": {"textDocument": {"uri": "file:///blocks.yl"}},
+        })
+        self.assertIsInstance(folding["result"], list)
+
+    def test_list_and_run_in_language_tests(self):
+        server = LanguageServer()
+        uri = "file:///tests.yl"
+        source = (
+            "test passing\n"
+            "    assert true\n"
+            "endtest\n"
+            "test failing\n"
+            "    assert false\n"
+            "endtest\n"
+        )
+        server.handle({
+            "jsonrpc": "2.0", "method": "textDocument/didOpen",
+            "params": {"textDocument": {"uri": uri, "text": source}},
+        })
+        listed, _ = server.handle({
+            "jsonrpc": "2.0", "id": 1, "method": "yubalang/listTests",
+            "params": {"textDocument": {"uri": uri}},
+        })
+        self.assertEqual(
+            [(item["name"], item["line"]) for item in listed["result"]["tests"]],
+            [("passing", 1), ("failing", 4)],
+        )
+
+        run, _ = server.handle({
+            "jsonrpc": "2.0", "id": 2, "method": "yubalang/runTests",
+            "params": {"textDocument": {"uri": uri}},
+        })
+        result = run["result"]
+        self.assertEqual(result["counts"], {"PASS": 1, "FAIL": 1, "ERROR": 0})
+        statuses = {item["name"]: item["status"] for item in result["tests"]}
+        self.assertEqual(statuses, {"passing": "PASS", "failing": "FAIL"})
+
+        filtered, _ = server.handle({
+            "jsonrpc": "2.0", "id": 3, "method": "yubalang/runTests",
+            "params": {"textDocument": {"uri": uri}, "filter": "pass"},
+        })
+        self.assertEqual(filtered["result"]["counts"]["PASS"], 1)
+        self.assertEqual(len(filtered["result"]["tests"]), 1)
+
+    def test_async_diagnostics_are_deterministically_ordered_and_versioned(self):
+        server = LanguageServer()
+        uri = (Path(tempfile.gettempdir()) / "async_order.yl").as_uri()
+        source = (
+            "async func define compute task -> int\n"
+            "    text output \"blocking\"\n"
+            "    return await task\n"
+            "endfunc\n"
+            "define var bad: mystery = 1\n"
+            "unknown command\n"
+            "tex output value\n"
+        )
+        _, published = server.handle({
+            "jsonrpc": "2.0", "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {"uri": uri, "version": 7, "text": source},
+            },
+        })
+        diagnostics = published[0]["params"]["diagnostics"]
+        self.assertEqual(published[0]["params"]["version"], 7)
+        self.assertTrue(diagnostics)
+        first = analyze_document(source, strict=True)
+        again = analyze_document(source, strict=True)
+        self.assertEqual(first, again)
+        keys = [
+            (
+                item["range"]["start"]["line"],
+                item["range"]["start"]["character"],
+                item["range"]["end"]["line"],
+                item["range"]["end"]["character"],
+                item.get("severity", 0),
+                item.get("code", ""),
+                item.get("message", ""),
+            )
+            for item in first
+        ]
+        self.assertEqual(keys, sorted(keys))
+        self.assertEqual(
+            [item["range"]["start"]["line"] for item in first],
+            sorted(item["range"]["start"]["line"] for item in first),
+        )
+
+    def test_large_workspace_indexing_reuses_cache_and_invalidates(self):
+        import time
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            count = 150
+            for index in range(count):
+                (root / f"module_{index:03d}.yl").write_text(
+                    f"func define remote_{index:03d} value:int -> int\n"
+                    f"    return value + {index}\n"
+                    "endfunc\n",
+                    encoding="utf-8",
+                )
+            server = LanguageServer()
+            server.handle({
+                "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {"rootUri": root.as_uri()},
+            })
+            original_read_text = Path.read_text
+            reads = []
+
+            def counting_read_text(path, *args, **kwargs):
+                reads.append(path)
+                return original_read_text(path, *args, **kwargs)
+
+            with patch.object(Path, "read_text", counting_read_text):
+                started = time.perf_counter()
+                first, _ = server.handle({
+                    "jsonrpc": "2.0", "id": 2, "method": "workspace/symbol",
+                    "params": {"query": "remote_149"},
+                })
+                first_elapsed = time.perf_counter() - started
+                self.assertEqual(first["result"][0]["name"], "remote_149")
+                first_reads = len(reads)
+                self.assertEqual(first_reads, count)
+                self.assertLess(first_elapsed, 10.0)
+
+                reads.clear()
+                second, _ = server.handle({
+                    "jsonrpc": "2.0", "id": 3, "method": "workspace/symbol",
+                    "params": {"query": "remote_149"},
+                })
+                self.assertEqual(second["result"][0]["name"], "remote_149")
+                self.assertEqual(reads, [])
+
+                target = root / "module_149.yl"
+                target.write_text(
+                    "func define fresh_name value:int -> int\n"
+                    "    return value\n"
+                    "endfunc\n",
+                    encoding="utf-8",
+                )
+                server.handle({
+                    "jsonrpc": "2.0", "method": "workspace/didChangeWatchedFiles",
+                    "params": {"changes": [{"uri": target.as_uri(), "type": 2}]},
+                })
+                reads.clear()
+                third, _ = server.handle({
+                    "jsonrpc": "2.0", "id": 4, "method": "workspace/symbol",
+                    "params": {"query": "fresh_name"},
+                })
+                self.assertEqual(third["result"][0]["name"], "fresh_name")
+                self.assertEqual(reads, [target])
+
     def test_stdio_protocol_initializes_and_exits(self):
         incoming = io.BytesIO(
             _frame({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})

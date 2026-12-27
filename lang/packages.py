@@ -13,9 +13,9 @@ LOCK_NAME = "yuba.lock.json"
 LOCK_VERSION = 2
 REGISTRY_LOCK_VERSION = 3
 SUPPORTED_LOCK_VERSIONS = frozenset({1, LOCK_VERSION, REGISTRY_LOCK_VERSION})
-SUPPORTED_YUBALANG = "1.4"
-RUNTIME_VERSION = "1.4.0"
-COMPATIBLE_YUBALANG_VERSIONS = {"1.2", "1.3", SUPPORTED_YUBALANG}
+SUPPORTED_YUBALANG = "1.5"
+RUNTIME_VERSION = "1.5.0"
+COMPATIBLE_YUBALANG_VERSIONS = {"1.2", "1.3", "1.4", SUPPORTED_YUBALANG}
 SUPPORTED_FEATURES = frozenset({
     "generics",
     "record-methods",
@@ -37,11 +37,32 @@ SUPPORTED_FEATURES = frozenset({
     "terminal",
     "env",
     "ffi",
+    "ffi-v2",
+    "async",
+    "bytecode",
+    "profiling",
+    "native-acceleration",
+    "function-coverage",
+    "coverage-html",
+    "dap",
     "lsp",
     "coverage",
     "debugger",
     "doc-comments",
 })
+GATED_FEATURES = frozenset({"async", "ffi-v2"})
+_ASYNC_COMMANDS = frozenset({
+    "spawn", "cancel", "channel", "task", "deadline", "timeout", "select",
+})
+_LEGACY_FFI_SCALARS = frozenset({"i32", "i64", "f64", "bool", "void"})
+_FFI_V2_SCALARS = frozenset({
+    "i8", "i16", "u8", "u16", "u32", "u64", "f32", "size_t", "isize", "usize",
+    "cstring",
+})
+_FFI_V2_DESCRIPTOR_PREFIXES = (
+    "ptr<", "borrow<", "mut<", "owned<", "out<", "array<", "struct<", "callback<",
+)
+_FFI_V2_MODIFIERS = frozenset({"varargs", "error", "errno"})
 PACKAGE_CACHE = Path(".yuba") / "packages"
 _PACKAGE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]*\Z")
 _COMMIT_ID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
@@ -137,6 +158,75 @@ def read_manifest(root: Path) -> dict[str, Any]:
         portable_names.add(name.casefold())
         _validate_source(name, source)
     return data
+
+
+def detect_required_features(lines: list[str]) -> dict[str, int]:
+    """Return 1-based source lines that require gated 1.5 manifest features."""
+    from .syntax import tokenize_line
+
+    required: dict[str, int] = {}
+
+    def record(feature: str, line_number: int) -> None:
+        required.setdefault(feature, line_number)
+
+    for line_number, line in enumerate(lines, 1):
+        try:
+            tokens = tokenize_line(line)
+        except SyntaxError:
+            continue
+        if not tokens:
+            continue
+        if tokens[0] == "import" and len(tokens) >= 2 and tokens[1] in ("std.c", "c"):
+            record("ffi-v2", line_number)
+        if tokens[0] == "async" and len(tokens) >= 2 and tokens[1] == "func":
+            record("async", line_number)
+        if tokens[0] in _ASYNC_COMMANDS:
+            record("async", line_number)
+        if any(
+            token == "await"
+            or token.startswith("await(")
+            or token.split(".")[-1].endswith("_async")
+            for token in tokens
+            if not token.startswith(("'", '"'))
+        ):
+            record("async", line_number)
+        if tokens[0] == "ffi" and len(tokens) >= 2:
+            if tokens[1] == "abi":
+                record("ffi-v2", line_number)
+            elif tokens[1] == "call":
+                for token in tokens[3:]:
+                    if token.startswith(("'", '"')):
+                        continue
+                    if (
+                        token in _FFI_V2_SCALARS
+                        or token in _FFI_V2_MODIFIERS
+                        or token.startswith(_FFI_V2_DESCRIPTOR_PREFIXES)
+                        or token.startswith("calling=")
+                    ):
+                        record("ffi-v2", line_number)
+                        break
+    return required
+
+
+def enforce_project_features(
+    root: Path, manifest: dict[str, Any], lines: list[str]
+) -> None:
+    """Fail before execution when a project uses undeclared gated features."""
+    required = detect_required_features(lines)
+    missing = [
+        feature for feature in required if feature not in manifest.get("features", [])
+    ]
+    if not missing:
+        return
+    names = ", ".join(f"'{feature}'" for feature in missing)
+    location = root / MANIFEST_NAME
+    error = PackageError(
+        f"Source requires project feature(s) {names}; "
+        f"add {names} to 'features' in '{location}'."
+    )
+    error.missing_features = missing  # type: ignore[attr-defined]
+    error.line_number = min(required[feature] for feature in missing)  # type: ignore[attr-defined]
+    raise error
 
 
 def _validate_name(name: str) -> None:
