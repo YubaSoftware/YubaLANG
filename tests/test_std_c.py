@@ -1,6 +1,8 @@
+import errno
 import os
 import time
 import unittest
+from unittest import mock
 
 from lang.error_values import StdLibError
 from lang.interpreter import Runtime, execute_lines
@@ -87,6 +89,12 @@ class StdCWrapperTests(unittest.TestCase):
             functions["strtol"]("10", 1)
         with self.assertRaisesRegex(TypeError, "Base must be an integer"):
             functions["strtol"]("10", True)
+        with mock.patch(
+            "lang.std_c.ctypes.get_errno", return_value=errno.EINVAL
+        ):
+            with self.assertRaises(StdLibError) as no_digits_einval:
+                functions["strtol"]("not a number")
+        self.assertEqual(no_digits_einval.exception.kind, "value")
 
     def test_math_wrappers_check_domains_and_overflow(self):
         functions = self.functions

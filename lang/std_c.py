@@ -379,13 +379,6 @@ def c_functions() -> dict[str, Callable[..., Any]]:
                     "ffi-error",
                     value=errno_value or result,
                 )
-            if errno_value:
-                raise _native_failure(
-                    "strtol",
-                    "ffi",
-                    f"strtol failed: {_errno_message()}",
-                    errno_value=errno_value,
-                )
             end_address = ctypes.cast(end, ctypes.c_void_p).value
             if end_address is None or end_address == ctypes.addressof(buffer):
                 raise StdLibError(
@@ -393,6 +386,13 @@ def c_functions() -> dict[str, Callable[..., Any]]:
                     "strtol found no digits to convert.",
                     "ffi-error",
                     value=0,
+                )
+            if errno_value:
+                raise _native_failure(
+                    "strtol",
+                    "ffi",
+                    f"strtol failed: {_errno_message()}",
+                    errno_value=errno_value,
                 )
             return result
 

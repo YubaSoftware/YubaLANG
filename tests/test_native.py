@@ -215,7 +215,9 @@ class NativeBuildAndModeTests(NativeTestCase):
             self.assertTrue(payload["built"])
             built = Path(payload["path"])
             self.assertTrue(built.is_file())
-            self.assertTrue(str(built).startswith(str(Path(directory).resolve())))
+            self.assertTrue(
+                built.resolve().is_relative_to(Path(directory).resolve())
+            )
 
             check = subprocess.run(
                 [sys.executable, str(BUILD_TOOL), "--check", "--json"],

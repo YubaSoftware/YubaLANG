@@ -939,7 +939,9 @@ class LanguageServerTests(unittest.TestCase):
                     "params": {"query": "fresh_name"},
                 })
                 self.assertEqual(third["result"][0]["name"], "fresh_name")
-                self.assertEqual(reads, [target])
+                self.assertEqual(
+                    [path.resolve() for path in reads], [target.resolve()]
+                )
 
     def test_stdio_protocol_initializes_and_exits(self):
         incoming = io.BytesIO(

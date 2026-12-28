@@ -70,8 +70,10 @@ The runner passes `--timeout` to hooks and subprocess and in-language cases via
 deadline, and each in-language test receives a per-test budget with cleanup.
 Exceeding it reports `ERROR` with `timed out after ...`, runtime async
 diagnostics (`tasks=... pending=... suspended=... unawaited_errors=...
-timers=... now=...`), and any partial standard output. Unified async-aware
-failure handling cancels pending tasks and closes registered resources in
+timers=... now=...`), and any partial standard output. Output tests and hooks
+run under a host grace of `max(2.0, min(5.0, timeout * 0.25))` seconds so the
+interpreter can start and self-diagnose before a forced kill. Unified
+async-aware failure handling cancels pending tasks and closes registered resources in
 reverse order. Non-async tests keep their existing pass/fail behavior and
 expected-output comparison. Timeout details and deterministic test paths are
 described in the [master reference](../master-reference.md#test-runner).
