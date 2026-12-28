@@ -958,7 +958,9 @@ functions (`strlen`, `strcmp`, `strcpy`, `memcpy`, `memset`, `atoi`, `strtol`,
 `sqrt`, `pow`, `sin`, `cos`, `malloc`, `calloc`, `realloc`, `free`, `time`,
 `clock`, and `getenv`) with YubaLANG value checks, moved pointer handles for
 allocation, and catchable `StdLibError` mapping for `errno` and return codes.
-Bundled modules do not appear in manifests or lockfiles and are available
+On 32-bit POSIX hosts with 64-bit `time_t`, `std.c.time` calls the runtime's
+`__time64` entry point when available. Bundled modules do not appear in
+manifests or lockfiles and are available
 offline; only `std.http` and `std.socket` use the network.
 
 The API baseline is 1.0 and follows the YubaLANG runtime version. Paths use
