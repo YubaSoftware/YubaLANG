@@ -17,6 +17,29 @@ from lang.lsp import analyze_document
 from lang.typecheck import check_types_detailed
 
 
+def _mapped_library_path(name: str) -> Path | None:
+    """Resolve a Linux soname to a loaded file path via /proc/self/maps."""
+    maps_path = Path("/proc/self/maps")
+    if not maps_path.is_file():
+        return None
+    target = Path(name).name
+    try:
+        lines = maps_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        parts = line.split(None, 5)
+        if len(parts) < 6:
+            continue
+        mapped = parts[5].strip()
+        if not mapped.startswith("/"):
+            continue
+        candidate = Path(mapped.removesuffix(" (deleted)"))
+        if candidate.name == target and candidate.is_file():
+            return candidate
+    return None
+
+
 class CAbiTests(unittest.TestCase):
     def test_calls_c_function_with_fixed_width_integer_arguments(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1679,7 +1702,9 @@ class FfiV2Tests(unittest.TestCase):
                     name = None
                 if name:
                     library_path = Path(name)
-        if library_path is None:
+                    if not library_path.is_file() and sys.platform.startswith("linux"):
+                        library_path = _mapped_library_path(name)
+        if library_path is None or not library_path.is_file():
             self.skipTest("No host C runtime path is available for real libc calls.")
         probe = ctypes.CDLL(str(library_path), use_errno=True)
         if not hasattr(probe, "sprintf"):
