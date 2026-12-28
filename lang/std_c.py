@@ -108,6 +108,24 @@ def _configure(library: Any, name: str, restype: Any, argtypes: list[Any]) -> An
     return function
 
 
+def _configure_time(library: Any, is_posix: bool) -> Any:
+    time_type = getattr(ctypes, "c_time_t", ctypes.c_long)
+    if _has_symbol(library, "time"):
+        symbol = "time"
+        if (
+            is_posix
+            and ctypes.sizeof(time_type) > ctypes.sizeof(ctypes.c_long)
+            and _has_symbol(library, "__time64")
+        ):
+            # 32-bit POSIX builds with 64-bit time_t can retain a legacy
+            # 32-bit "time" symbol; use glibc's time64 entry point when present.
+            symbol = "__time64"
+        return _configure(library, symbol, time_type, [ctypes.c_void_p])
+    if not is_posix and _has_symbol(library, "_time64"):
+        return _configure(library, "_time64", ctypes.c_int64, [ctypes.c_void_p])
+    return None
+
+
 def _errno_message() -> str:
     number = ctypes.get_errno()
     if number:
@@ -578,15 +596,7 @@ def c_functions() -> dict[str, Callable[..., Any]]:
 
             functions["free"] = c_free
 
-    if _has_symbol(libc, "time"):
-        time_type = getattr(ctypes, "c_time_t", ctypes.c_long)
-        time_function = _configure(libc, "time", time_type, [ctypes.c_void_p])
-    elif os.name == "nt" and _has_symbol(libc, "_time64"):
-        time_function = _configure(
-            libc, "_time64", ctypes.c_int64, [ctypes.c_void_p]
-        )
-    else:
-        time_function = None
+    time_function = _configure_time(libc, os.name != "nt")
     if time_function is not None:
 
         def c_time() -> int:

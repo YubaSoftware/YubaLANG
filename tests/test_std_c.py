@@ -154,6 +154,33 @@ class StdCWrapperTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "limit"):
             functions["calloc"](1 << 20, 1 << 20)
 
+    def test_time_uses_time64_symbol_on_32bit_time64_posix(self):
+        from lang import std_c
+
+        for names, is_posix, expected in (
+            (("time", "__time64"), True, "__time64"),
+            (("time",), True, "time"),
+            (("_time64",), False, "_time64"),
+        ):
+            with self.subTest(names=names, is_posix=is_posix):
+                library = type("Library", (), {})()
+                functions = {
+                    name: mock.Mock() for name in names
+                }
+                for name, function in functions.items():
+                    setattr(library, name, function)
+                sizes = {
+                    std_c.ctypes.c_time_t: 8,
+                    std_c.ctypes.c_long: 4,
+                }
+                with mock.patch.object(
+                    std_c.ctypes,
+                    "sizeof",
+                    side_effect=lambda value: sizes.get(value, 4),
+                ):
+                    configured = std_c._configure_time(library, is_posix)
+                self.assertIs(configured, functions[expected])
+
     def test_time_clock_and_environment_wrappers(self):
         functions = self.functions
         now = functions["time"]()

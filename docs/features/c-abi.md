@@ -338,7 +338,7 @@ and `errno` to catchable `StdLibError` values with diagnostic code `ffi-error`:
 | `pow` | `pow(base: int \| float, exponent: int \| float) -> float` rejects finite-invalid inputs, raises kind `value` for `0` to a negative power, and maps non-finite/errno failures to `overflow` for infinite results and `value` otherwise. |
 | `malloc`, `calloc` | `malloc(size: int) -> pointer` and `calloc(count: int, size: int) -> pointer` return opaque `pointer` handles backed by `FfiPointer` (`pointee` `void`, origin `std.c.malloc`/`std.c.calloc`). Sizes must be positive, their product bounded by 1 GiB, and allocation failure raises kind `memory` with native errno in `value`. |
 | `realloc`, `free` | `realloc(handle: pointer, size: int) -> pointer` moves ownership to a new handle and marks the old handle moved; `free(handle: pointer)` frees and marks it moved. Passing a non-handle, null, or already moved/freed handle is rejected before calling C. Allocation failure leaves the original handle valid and raises kind `memory`. |
-| `time`, `clock` | `time() -> int` and `clock() -> int` return the host clock values; a `-1` result with nonzero errno raises kind `io`. On Windows, `time` falls back to the C runtime's `_time64` when `time` is not exported. |
+| `time`, `clock` | `time() -> int` and `clock() -> int` return the host clock values; a `-1` result with nonzero errno raises kind `io`. On 32-bit POSIX hosts with 64-bit `time_t`, `time` uses the C runtime's `__time64` entry point when available; on Windows it falls back to `_time64` when `time` is not exported. |
 | `getenv` | `getenv(name: string) -> string \| none` returns the environment value decoded with host filesystem encoding, or `none` when unset; empty names and embedded NUL are rejected. |
 
 ```hl
