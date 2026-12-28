@@ -1076,7 +1076,8 @@ summary and uncovered function names. The interpreter side channel keeps its
 existing shape and adds `branches`/`functions` maps when present.
 `--coverage-html DIR` or `--coverage-html=DIR` enables coverage and writes a
 deterministic static `index.html` plus per-file pages named from the source
-path with non-alphanumeric characters replaced by `_`. JSON reports add a
+path with characters other than letters, digits, `-`, and `_` replaced by `_`.
+JSON reports add a
 `coverage` object without changing the default report shape. Results are
 assembled in deterministic discovery order even with `--jobs`. See the
 [test runner and coverage guide](tools/test-runner.md).

@@ -96,8 +96,8 @@ present. Existing side-channel fields are preserved.
   percentage, invocation counts, and uncovered function names.
 - **HTML coverage** (`--coverage-html DIR` or `--coverage-html=DIR`) enables
   coverage and writes a deterministic static report: `index.html` and one page
-  per source file. File pages are named from the source path with
-  non-alphanumeric characters replaced by `_` (for example
+  per source file. File pages are named from the source path with characters
+  other than letters, digits, `-`, and `_` replaced by `_` (for example
   `sample.yl` becomes `sample_yl.html`). Pages show line hit counts, branch and
   function markers, and a function table with invocation counts. Re-running
   with identical inputs produces byte-identical output.
