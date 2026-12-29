@@ -81,7 +81,7 @@ def _is_hook_file(path: Path) -> bool:
 
 def _timeout_grace(timeout: float) -> float:
     """Allow the interpreter to start and self-diagnose before the host kills it."""
-    return max(2.0, min(5.0, timeout * 0.25))
+    return max(20.0, min(30.0, timeout * 0.25))
 
 
 def _partial_output(stdout: object, stderr: object) -> str:

@@ -1095,7 +1095,7 @@ unawaited_errors=... timers=... now=...`) and any partial standard output. In
 `finally`, in-language tests cancel pending tasks created by the test and close
 resources registered during it in reverse order; unawaited failed tasks turn a
 PASS into `FAIL` with `unhandled async task failure: ...`. Output tests and
-hooks run under a host grace of `max(2.0, min(5.0, timeout * 0.25))` seconds so
+hooks run under a host grace of `max(20.0, min(30.0, timeout * 0.25))` seconds so
 the interpreter can start and self-diagnose before the host kills the process;
 host timeout details include captured partial output when available. Non-async
 tests keep their existing pass/fail output and expected-output comparison.

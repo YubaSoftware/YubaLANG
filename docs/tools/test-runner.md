@@ -71,8 +71,9 @@ deadline, and each in-language test receives a per-test budget with cleanup.
 Exceeding it reports `ERROR` with `timed out after ...`, runtime async
 diagnostics (`tasks=... pending=... suspended=... unawaited_errors=...
 timers=... now=...`), and any partial standard output. Output tests and hooks
-run under a host grace of `max(2.0, min(5.0, timeout * 0.25))` seconds so the
-interpreter can start and self-diagnose before a forced kill. Unified
+run under a host grace of `max(20.0, min(30.0, timeout * 0.25))` seconds so the
+interpreter can start and self-diagnose before a forced kill, including on slow
+or emulated architectures. Unified
 async-aware failure handling cancels pending tasks and closes registered resources in
 reverse order. Non-async tests keep their existing pass/fail behavior and
 expected-output comparison. Timeout details and deterministic test paths are

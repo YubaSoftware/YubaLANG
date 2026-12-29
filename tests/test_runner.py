@@ -264,9 +264,9 @@ endtest
     def test_timeout_grace_leaves_interpreter_startup_headroom(self):
         from lang.test_runner import _timeout_grace
 
-        self.assertGreaterEqual(_timeout_grace(0.05), 2.0)
-        self.assertGreaterEqual(_timeout_grace(10.0), 2.0)
-        self.assertLessEqual(_timeout_grace(1000.0), 5.0)
+        self.assertGreaterEqual(_timeout_grace(0.05), 20.0)
+        self.assertGreaterEqual(_timeout_grace(10.0), 20.0)
+        self.assertLessEqual(_timeout_grace(1000.0), 30.0)
 
     def test_subprocess_timeout_detail_includes_partial_output(self):
         from lang.test_runner import _timeout_detail
